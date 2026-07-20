@@ -26,6 +26,13 @@ development dependencies provide formatting, typing, schema validation, testing,
 Architecture changes require a new or superseding ADR. Do not silently revise an accepted ADR to
 make history look linear.
 
+## Documentation visuals
+
+Use Mermaid when a diagram materially clarifies direction, sequence, state, hierarchy, or data
+relationships. Choose the matching diagram type and keep each diagram focused on one concept.
+Prefer concise prose or a table for simpler facts, and do not turn commands, output samples, or
+code into diagrams.
+
 ## Verification
 
 ```bash

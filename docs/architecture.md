@@ -11,17 +11,18 @@ PraxisLedger consists of four conceptual layers:
 
 Only the first layer owns observations. The other layers are reproducible views or consumers.
 
-```text
-ingress -> normalize -----> evidence events -----> temporal graph
-             |                    |                      |
-             +--> raw artifact CAS                       |
-                                  +--> exact / FTS5 <-----+
-                                             |
-                                      explicit planner
-                                             |
-                                      cited answer
-                                             |
-                                  evaluation + projection
+```mermaid
+flowchart LR
+    ingress["Evidence ingress"] --> normalize["Normalize"]
+    normalize --> events["Evidence events"]
+    normalize --> cas["Artifact CAS"]
+    events --> graph["Temporal graph"]
+    events --> search["Exact + FTS5"]
+    cas --> search
+    graph --> planner["Explicit planner"]
+    search --> planner
+    planner --> answer["Cited answer or abstention"]
+    answer --> output["Evaluation + projection"]
 ```
 
 ## Authority and replay

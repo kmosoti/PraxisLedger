@@ -45,6 +45,18 @@ Keep behavior changes separate from broad refactors. Preserve unrelated and untr
 Do not select a license, publish a package, create remote metadata, or mutate releases without
 explicit authorization.
 
+## Visual communication
+
+Use a diagram only when it makes direction, sequence, state, hierarchy, or data relationships
+materially clearer than concise prose or a table. Repository diagrams use Mermaid and must choose
+the matching form: flowcharts for direction and dependencies, sequence diagrams for event order,
+state diagrams for lifecycles, and entity-relationship diagrams for data relationships.
+
+Keep each diagram focused on one concept and preferably no more than ten nodes. Split a larger view
+instead of shrinking detail into an unreadable graph. Do not add decorative diagrams, duplicate
+adjacent prose, or replace commands, output samples, and code with Mermaid. Avoid ASCII concept
+diagrams unless plain-text rendering is itself the requirement.
+
 ## Verification
 
 Run focused checks first:

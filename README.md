@@ -50,23 +50,14 @@ uv run praxisledger status --format text
 
 ## Architecture
 
-```text
-evidence inputs
-    |
-    v
-immutable artifacts + evidence events       (canonical observations)
-    |
-    v
-entities + temporal edges + claims           (replayable projections)
-    |
-    v
-exact -> lexical -> graph -> temporal checks (precision-first retrieval)
-    |
-    v
-cited answer or explicit abstention
-    |
-    v
-Markdown / OKF projection                    (portable output)
+```mermaid
+flowchart LR
+    evidence["Evidence inputs"] --> ledger["Canonical evidence ledger"]
+    ledger --> graph["Temporal graph"]
+    ledger --> retrieval["Precision-first retrieval"]
+    graph --> retrieval
+    retrieval --> answer["Cited answer or explicit abstention"]
+    answer --> output["Markdown / OKF projection"]
 ```
 
 The first runtime milestone will use SQLite and FTS5 with a filesystem content-addressed store.
