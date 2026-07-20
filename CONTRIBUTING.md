@@ -31,7 +31,11 @@ make history look linear.
 Use Mermaid when a diagram materially clarifies direction, sequence, state, hierarchy, or data
 relationships. Choose the matching diagram type and keep each diagram focused on one concept.
 Prefer concise prose or a table for simpler facts, and do not turn commands, output samples, or
-code into diagrams.
+code into diagrams. Diagram types are examples rather than an allowlist.
+
+Keep parser identifiers neutral and prefixed, such as `n_source`, and put human wording in quoted
+labels. Do not use Mermaid grammar words such as `graph` as bare identifiers. Validate the exact
+block with a Mermaid version compatible with its GitHub target before submission.
 
 ## Verification
 

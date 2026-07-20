@@ -52,12 +52,12 @@ uv run praxisledger status --format text
 
 ```mermaid
 flowchart LR
-    evidence["Evidence inputs"] --> ledger["Canonical evidence ledger"]
-    ledger --> graph["Temporal graph"]
-    ledger --> retrieval["Precision-first retrieval"]
-    graph --> retrieval
-    retrieval --> answer["Cited answer or explicit abstention"]
-    answer --> output["Markdown / OKF projection"]
+    n_evidence["Evidence inputs"] --> n_ledger["Canonical evidence ledger"]
+    n_ledger --> n_temporal["Temporal graph"]
+    n_ledger --> n_retrieval["Precision-first retrieval"]
+    n_temporal --> n_retrieval
+    n_retrieval --> n_answer["Cited answer or explicit abstention"]
+    n_answer --> n_output["Markdown / OKF projection"]
 ```
 
 The first runtime milestone will use SQLite and FTS5 with a filesystem content-addressed store.

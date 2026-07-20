@@ -13,16 +13,16 @@ Only the first layer owns observations. The other layers are reproducible views 
 
 ```mermaid
 flowchart LR
-    ingress["Evidence ingress"] --> normalize["Normalize"]
-    normalize --> events["Evidence events"]
-    normalize --> cas["Artifact CAS"]
-    events --> graph["Temporal graph"]
-    events --> search["Exact + FTS5"]
-    cas --> search
-    graph --> planner["Explicit planner"]
-    search --> planner
-    planner --> answer["Cited answer or abstention"]
-    answer --> output["Evaluation + projection"]
+    n_ingress["Evidence ingress"] --> n_normalize["Normalize"]
+    n_normalize --> n_events["Evidence events"]
+    n_normalize --> n_cas["Artifact CAS"]
+    n_events --> n_temporal["Temporal graph"]
+    n_events --> n_search["Exact + FTS5"]
+    n_cas --> n_search
+    n_temporal --> n_planner["Explicit planner"]
+    n_search --> n_planner
+    n_planner --> n_answer["Cited answer or abstention"]
+    n_answer --> n_output["Evaluation + projection"]
 ```
 
 ## Authority and replay

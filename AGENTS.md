@@ -50,12 +50,20 @@ explicit authorization.
 Use a diagram only when it makes direction, sequence, state, hierarchy, or data relationships
 materially clearer than concise prose or a table. Repository diagrams use Mermaid and must choose
 the matching form: flowcharts for direction and dependencies, sequence diagrams for event order,
-state diagrams for lifecycles, and entity-relationship diagrams for data relationships.
+state diagrams for lifecycles, and entity-relationship diagrams for data relationships. These forms
+are examples, not an allowlist; use another supported Mermaid form when it communicates the concept
+better.
 
 Keep each diagram focused on one concept and preferably no more than ten nodes. Split a larger view
 instead of shrinking detail into an unreadable graph. Do not add decorative diagrams, duplicate
 adjacent prose, or replace commands, output samples, and code with Mermaid. Avoid ASCII concept
 diagrams unless plain-text rendering is itself the requirement.
+
+Treat Mermaid identifiers as parser syntax: use neutral prefixed IDs such as `n_ledger`, put display
+copy in quoted labels, and never reuse grammar words such as `graph` as bare IDs. Validate every
+changed Mermaid block with the target renderer's Mermaid version; a fence or visual inspection is
+not render evidence. For GitHub, use an `info` block to check its deployed version when syntax is
+version-sensitive.
 
 ## Verification
 
