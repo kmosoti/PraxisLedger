@@ -1,0 +1,90 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.praxisledger.dev/v1/artifact.schema.json",
+  "title": "PraxisLedger Artifact v1",
+  "description": "Immutable raw content identity and storage metadata.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "digest",
+    "media_type",
+    "original_byte_size",
+    "stored_byte_size",
+    "storage_encoding",
+    "created_at",
+    "provenance"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "praxisledger.artifact/v1"
+    },
+    "digest": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "media_type": {
+      "type": "string",
+      "minLength": 3,
+      "maxLength": 255,
+      "pattern": "^[^\\s/]+/[^\\s/]+$"
+    },
+    "original_byte_size": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "stored_byte_size": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "storage_encoding": {
+      "enum": [
+        "identity",
+        "zstd"
+      ]
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "provenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source_type",
+        "ingested_at"
+      ],
+      "properties": {
+        "source_type": {
+          "type": "string",
+          "enum": [
+            "document",
+            "event",
+            "file",
+            "generated",
+            "log",
+            "other"
+          ]
+        },
+        "source_uri": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048
+        },
+        "producer": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "ingested_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    },
+    "metadata": {
+      "type": "object",
+      "additionalProperties": true
+    }
+  }
+}

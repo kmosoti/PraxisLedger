@@ -1,0 +1,15 @@
+{
+  "schema_version": "praxisledger.claim/v1",
+  "claim_id": "claim_missing_support",
+  "subject_entity_id": "ent_praxisledger",
+  "predicate": "architecture.is_local_first",
+  "object": {
+    "value": true
+  },
+  "valid_from": "2026-07-20T12:00:00Z",
+  "valid_until": null,
+  "confidence": 0.5,
+  "status": "candidate",
+  "derived_at": "2026-07-20T12:00:02Z",
+  "evidence_refs": []
+}

@@ -1,0 +1,12 @@
+{
+  "schema_version": "praxisledger.query/v1",
+  "query_id": "qry_vector_is_not_v1",
+  "query_text": "Find similar evidence.",
+  "query_class": "fact_recovery",
+  "retrieval": {
+    "modes": [
+      "vector"
+    ],
+    "limit": 10
+  }
+}

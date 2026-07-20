@@ -1,0 +1,50 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out exact source
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+      - name: Install uv and Python
+        uses: astral-sh/setup-uv@11f9893b081a58869d3b5fccaea48c9e9e46f990 # v8.3.2
+        with:
+          version: 0.11.25
+          python-version: "3.14"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: Synchronize exact environment
+        run: uv sync --frozen --all-groups
+      - name: Confirm Python floor
+        run: uv run python -c "import sys; assert sys.version_info[:2] == (3, 14)"
+      - name: Build package
+        run: uv build
+      - name: Smoke test project CLI
+        run: uv run praxisledger status
+      - name: Smoke test installed wheel and bundled contracts
+        run: >-
+          uvx --from dist/praxisledger-0.1.0.dev0-py3-none-any.whl
+          praxisledger schemas list
+      - name: Check formatting
+        run: uv run ruff format --check .
+      - name: Lint
+        run: uv run ruff check .
+      - name: Type check
+        run: uv run ty check
+      - name: Run full test gate
+        run: uv run pytest --cov=praxisledger --cov-report=term-missing -q

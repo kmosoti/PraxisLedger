@@ -1,0 +1,21 @@
+{
+  "schema_version": "praxisledger.claim/v1",
+  "claim_id": "claim_praxisledger_local_first",
+  "subject_entity_id": "ent_praxisledger",
+  "predicate": "architecture.is_local_first",
+  "object": {
+    "value": true
+  },
+  "valid_from": "2026-07-20T12:00:00Z",
+  "valid_until": null,
+  "confidence": 1,
+  "status": "accepted",
+  "derived_at": "2026-07-20T12:00:02Z",
+  "evidence_refs": [
+    {
+      "event_id": "evt_bootstrap_report",
+      "observation_id": "obs_project_boundary"
+    }
+  ],
+  "supersedes_claim_ids": []
+}

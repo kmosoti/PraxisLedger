@@ -1,0 +1,17 @@
+{
+  "schema_version": "praxisledger.entity/v1",
+  "entity_id": "ent_evidence_system",
+  "entity_type": "software.architecture",
+  "name": "Evidence-first system",
+  "aliases": [],
+  "first_observed_at": "2026-07-20T12:00:00Z",
+  "evidence_refs": [
+    {
+      "event_id": "evt_bootstrap_report",
+      "observation_id": "obs_project_boundary"
+    }
+  ],
+  "attributes": {
+    "description": "Separates immutable observations from derived claims."
+  }
+}

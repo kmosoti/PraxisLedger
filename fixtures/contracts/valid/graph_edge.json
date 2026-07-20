@@ -1,0 +1,18 @@
+{
+  "schema_version": "praxisledger.graph_edge/v1",
+  "edge_id": "edge_praxisledger_uses_evidence",
+  "source_entity_id": "ent_praxisledger",
+  "target_entity_id": "ent_evidence_system",
+  "relation_type": "uses.evidence_model",
+  "valid_from": "2026-07-20T12:00:00Z",
+  "valid_until": null,
+  "confidence": 1,
+  "status": "active",
+  "evidence_refs": [
+    {
+      "event_id": "evt_bootstrap_report",
+      "observation_id": "obs_project_boundary"
+    }
+  ],
+  "supersedes_edge_ids": []
+}

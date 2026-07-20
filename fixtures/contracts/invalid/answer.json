@@ -1,0 +1,11 @@
+{
+  "schema_version": "praxisledger.answer/v1",
+  "answer_id": "ans_unsupported",
+  "query_id": "qry_bootstrap_boundary",
+  "status": "answered",
+  "text": "This answer has no evidence.",
+  "confidence": 0.9,
+  "citations": [],
+  "derived_claim_ids": [],
+  "compiled_at": "2026-07-20T12:00:03Z"
+}

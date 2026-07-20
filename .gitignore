@@ -1,0 +1,17 @@
+.coverage
+.python-version.local
+.pytest_cache/
+.ruff_cache/
+.ty_cache/
+.venv/
+__pycache__/
+*.py[cod]
+*.sqlite
+*.sqlite3
+*.sqlite-shm
+*.sqlite-wal
+.praxisledger/
+build/
+dist/
+htmlcov/
+*.egg-info/

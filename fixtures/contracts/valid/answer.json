@@ -1,0 +1,19 @@
+{
+  "schema_version": "praxisledger.answer/v1",
+  "answer_id": "ans_bootstrap_boundary",
+  "query_id": "qry_bootstrap_boundary",
+  "status": "answered",
+  "text": "PraxisLedger is local-first and evidence-first.",
+  "confidence": 1,
+  "citations": [
+    {
+      "event_id": "evt_bootstrap_report",
+      "observation_id": "obs_project_boundary",
+      "artifact_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  ],
+  "derived_claim_ids": [
+    "claim_praxisledger_local_first"
+  ],
+  "compiled_at": "2026-07-20T12:00:03Z"
+}

@@ -1,0 +1,28 @@
+{
+  "schema_version": "praxisledger.evidence_event/v1",
+  "event_id": "evt_bootstrap_report",
+  "event_type": "document.reviewed",
+  "observed_at": "2026-07-20T12:00:00Z",
+  "recorded_at": "2026-07-20T12:00:01Z",
+  "source": {
+    "system": "praxisledger-bootstrap",
+    "producer": "repository-owner",
+    "source_event_id": "deep-research-report"
+  },
+  "artifact_digests": [
+    "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  ],
+  "observations": [
+    {
+      "observation_id": "obs_project_boundary",
+      "kind": "architecture.boundary",
+      "body": "PraxisLedger is local-first and evidence-first.",
+      "entity_ids": [
+        "ent_praxisledger"
+      ],
+      "attributes": {
+        "milestone": "bootstrap"
+      }
+    }
+  ]
+}

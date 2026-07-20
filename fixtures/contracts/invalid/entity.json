@@ -1,0 +1,13 @@
+{
+  "schema_version": "praxisledger.entity/v1",
+  "entity_id": "not-an-entity-id",
+  "entity_type": "software.repository",
+  "name": "PraxisLedger",
+  "first_observed_at": "2026-07-20T12:00:00Z",
+  "evidence_refs": [
+    {
+      "event_id": "evt_bootstrap_report",
+      "observation_id": "obs_project_boundary"
+    }
+  ]
+}

@@ -1,0 +1,18 @@
+{
+  "schema_version": "praxisledger.query/v1",
+  "query_id": "qry_bootstrap_boundary",
+  "query_text": "What architecture boundary was selected for PraxisLedger?",
+  "query_class": "fact_recovery",
+  "as_of": "2026-07-20T12:00:03Z",
+  "entity_ids": [
+    "ent_praxisledger"
+  ],
+  "retrieval": {
+    "modes": [
+      "exact",
+      "lexical"
+    ],
+    "limit": 10
+  },
+  "minimum_confidence": 0.8
+}

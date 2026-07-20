@@ -1,0 +1,15 @@
+# Architecture decision records
+
+Accepted records constrain implementation even when their runtime work belongs to a later
+milestone.
+
+| ADR | Status | Decision |
+|---|---|---|
+| [ADR-001](ADR-001-source-of-truth.md) | Accepted | Canonical evidence ledger and derived projections |
+| [ADR-002](ADR-002-sdk-first.md) | Accepted | Embedded SDK and CLI before a daemon |
+| [ADR-003](ADR-003-sqlite-fts5.md) | Accepted | SQLite, FTS5, and a filesystem CAS for the MVP |
+| [ADR-004](ADR-004-vector-policy.md) | Accepted | Vector retrieval is optional and evidence-gated |
+| [ADR-005](ADR-005-rust-interop.md) | Accepted | Rust requires a measured hot path and a stable port |
+
+New decisions use the next number. Do not rewrite an accepted record to hide a reversal; add a
+superseding ADR and link both directions.

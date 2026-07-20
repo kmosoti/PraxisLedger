@@ -1,0 +1,143 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.praxisledger.dev/v1/answer.schema.json",
+  "title": "PraxisLedger Answer v1",
+  "description": "Cited answer or explicit abstention derived from a query and evidence set.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "answer_id",
+    "query_id",
+    "status",
+    "text",
+    "confidence",
+    "citations",
+    "derived_claim_ids",
+    "compiled_at"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "praxisledger.answer/v1"
+    },
+    "answer_id": {
+      "type": "string",
+      "pattern": "^ans_[a-z0-9][a-z0-9._-]{0,127}$"
+    },
+    "query_id": {
+      "type": "string",
+      "pattern": "^qry_[a-z0-9][a-z0-9._-]{0,127}$"
+    },
+    "status": {
+      "enum": [
+        "abstained",
+        "answered",
+        "no_evidence"
+      ]
+    },
+    "text": {
+      "type": "string",
+      "minLength": 1
+    },
+    "confidence": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "citations": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/citation"
+      }
+    },
+    "derived_claim_ids": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^claim_[a-z0-9][a-z0-9._-]{0,127}$"
+      }
+    },
+    "abstention_reason": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 2000
+    },
+    "compiled_at": {
+      "type": "string",
+      "format": "date-time"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "answered"
+          }
+        },
+        "required": [
+          "status"
+        ]
+      },
+      "then": {
+        "properties": {
+          "citations": {
+            "minItems": 1
+          }
+        }
+      },
+      "else": {
+        "required": [
+          "abstention_reason"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "no_evidence"
+          }
+        },
+        "required": [
+          "status"
+        ]
+      },
+      "then": {
+        "properties": {
+          "confidence": {
+            "const": 0
+          },
+          "citations": {
+            "maxItems": 0
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "citation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "event_id",
+        "observation_id"
+      ],
+      "properties": {
+        "event_id": {
+          "type": "string",
+          "pattern": "^evt_[a-z0-9][a-z0-9._-]{0,127}$"
+        },
+        "observation_id": {
+          "type": "string",
+          "pattern": "^obs_[a-z0-9][a-z0-9._-]{0,127}$"
+        },
+        "artifact_digest": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        }
+      }
+    }
+  }
+}

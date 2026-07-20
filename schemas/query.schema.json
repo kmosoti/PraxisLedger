@@ -1,0 +1,82 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.praxisledger.dev/v1/query.schema.json",
+  "title": "PraxisLedger Query v1",
+  "description": "Non-executable request for deterministic evidence retrieval and reasoning.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "query_id",
+    "query_text",
+    "query_class",
+    "retrieval"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "praxisledger.query/v1"
+    },
+    "query_id": {
+      "type": "string",
+      "pattern": "^qry_[a-z0-9][a-z0-9._-]{0,127}$"
+    },
+    "query_text": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 10000
+    },
+    "query_class": {
+      "enum": [
+        "capability_synthesis",
+        "contradiction_supersession",
+        "fact_recovery",
+        "temporal_state"
+      ]
+    },
+    "as_of": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "entity_ids": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^ent_[a-z0-9][a-z0-9._-]{0,127}$"
+      }
+    },
+    "retrieval": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "modes",
+        "limit"
+      ],
+      "properties": {
+        "modes": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "exact",
+              "graph",
+              "lexical",
+              "temporal"
+            ]
+          }
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        }
+      }
+    },
+    "minimum_confidence": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    }
+  }
+}

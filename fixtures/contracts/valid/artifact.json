@@ -1,0 +1,18 @@
+{
+  "schema_version": "praxisledger.artifact/v1",
+  "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "media_type": "text/markdown",
+  "original_byte_size": 41269,
+  "stored_byte_size": 41269,
+  "storage_encoding": "identity",
+  "created_at": "2026-07-20T12:00:00Z",
+  "provenance": {
+    "source_type": "document",
+    "source_uri": "file:temp/deep-research-report.md",
+    "producer": "bootstrap-research",
+    "ingested_at": "2026-07-20T12:00:01Z"
+  },
+  "metadata": {
+    "purpose": "bootstrap design input"
+  }
+}
