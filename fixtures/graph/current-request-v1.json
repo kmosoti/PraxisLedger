@@ -1,0 +1,14 @@
+{
+  "schema_version": "praxisledger.traversal_request/v1",
+  "request_id": "trav_graph_current",
+  "graph_fingerprint": "sha256:779e59139c8ed8e7cc66d27d0689b1b7feed8e1e6f667f5d2ccec044c245dde4",
+  "start_entity_ids": ["ent_alpha"],
+  "as_of": "2026-05-01T00:00:00Z",
+  "direction": "outgoing",
+  "max_depth": 2,
+  "max_entities": 10,
+  "max_edges": 10,
+  "max_claims": 10,
+  "relation_types": [],
+  "include_inactive": true
+}

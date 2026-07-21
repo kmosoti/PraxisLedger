@@ -15,6 +15,23 @@ from pathlib import Path
 from types import TracebackType
 from typing import Final, Literal, Self, cast
 
+from praxisledger.graph_projection import (
+    MAX_GRAPH_SNAPSHOT_BYTES,
+    MAX_PROJECTED_CLAIMS,
+    MAX_PROJECTED_CONFLICTS,
+    MAX_PROJECTED_EDGES,
+    MAX_PROJECTED_ENTITIES,
+    MAX_PROJECTED_RECORDS,
+    GraphError,
+    GraphProjectionReceipt,
+    GraphProjectionState,
+    GraphResourceLimitError,
+    GraphRevisionMismatchError,
+    GraphSnapshot,
+    GraphStorageError,
+    StaleGraphError,
+    restore_graph_snapshot,
+)
 from praxisledger.ingestion import (
     MAX_ARTIFACT_REFERENCES,
     MAX_ENTITY_REFERENCES_PER_OBSERVATION,
@@ -60,7 +77,7 @@ from praxisledger.retrieval import (
     content_digest,
 )
 
-CURRENT_SCHEMA_VERSION: Final = 4
+CURRENT_SCHEMA_VERSION: Final = 5
 DEFAULT_BUSY_TIMEOUT_MS: Final = 5_000
 MAX_BUSY_TIMEOUT_MS: Final = 60_000
 MAX_SQLITE_VALUE_BYTES: Final = 32 * 1024 * 1024
@@ -364,6 +381,93 @@ _MIGRATIONS: Final[tuple[Migration, ...]] = (
                         AND substr(fts_state_fingerprint, 1, 7) = 'sha256:'
                         AND substr(fts_state_fingerprint, 8) NOT GLOB '*[^0-9a-f]*'
                     )
+            ) STRICT, WITHOUT ROWID
+            """,
+        ),
+    ),
+    Migration(
+        version=5,
+        name="temporal_graph_projection",
+        statements=(
+            """
+            CREATE TABLE graph_snapshots (
+                graph_fingerprint TEXT PRIMARY KEY
+                    CHECK (
+                        length(graph_fingerprint) = 71
+                        AND substr(graph_fingerprint, 1, 7) = 'sha256:'
+                        AND substr(graph_fingerprint, 8) NOT GLOB '*[^0-9a-f]*'
+                    ),
+                ledger_revision TEXT NOT NULL
+                    CHECK (
+                        length(ledger_revision) = 71
+                        AND substr(ledger_revision, 1, 7) = 'sha256:'
+                        AND substr(ledger_revision, 8) NOT GLOB '*[^0-9a-f]*'
+                    ),
+                policy_id TEXT NOT NULL,
+                policy_fingerprint TEXT NOT NULL
+                    CHECK (
+                        length(policy_fingerprint) = 71
+                        AND substr(policy_fingerprint, 1, 7) = 'sha256:'
+                        AND substr(policy_fingerprint, 8) NOT GLOB '*[^0-9a-f]*'
+                    ),
+                policy_json TEXT NOT NULL CHECK (json_valid(policy_json)),
+                entity_count INTEGER NOT NULL CHECK (entity_count >= 0 AND entity_count <= 5000),
+                edge_count INTEGER NOT NULL CHECK (edge_count >= 0 AND edge_count <= 5000),
+                claim_count INTEGER NOT NULL CHECK (claim_count >= 0 AND claim_count <= 5000),
+                conflict_count INTEGER NOT NULL
+                    CHECK (conflict_count >= 0 AND conflict_count <= 5000),
+                CHECK (entity_count + edge_count + claim_count + conflict_count <= 10000)
+            ) STRICT
+            """,
+            """
+            CREATE TABLE projected_entities (
+                graph_fingerprint TEXT NOT NULL
+                    REFERENCES graph_snapshots(graph_fingerprint) ON DELETE CASCADE,
+                entity_id TEXT NOT NULL,
+                record_json TEXT NOT NULL CHECK (json_valid(record_json)),
+                PRIMARY KEY (graph_fingerprint, entity_id)
+            ) STRICT, WITHOUT ROWID
+            """,
+            """
+            CREATE TABLE projected_edges (
+                graph_fingerprint TEXT NOT NULL
+                    REFERENCES graph_snapshots(graph_fingerprint) ON DELETE CASCADE,
+                edge_id TEXT NOT NULL,
+                source_entity_id TEXT NOT NULL,
+                target_entity_id TEXT NOT NULL,
+                relation_type TEXT NOT NULL,
+                record_json TEXT NOT NULL CHECK (json_valid(record_json)),
+                PRIMARY KEY (graph_fingerprint, edge_id)
+            ) STRICT, WITHOUT ROWID
+            """,
+            """
+            CREATE TABLE projected_claims (
+                graph_fingerprint TEXT NOT NULL
+                    REFERENCES graph_snapshots(graph_fingerprint) ON DELETE CASCADE,
+                claim_id TEXT NOT NULL,
+                subject_entity_id TEXT NOT NULL,
+                predicate TEXT NOT NULL,
+                record_json TEXT NOT NULL CHECK (json_valid(record_json)),
+                PRIMARY KEY (graph_fingerprint, claim_id)
+            ) STRICT, WITHOUT ROWID
+            """,
+            """
+            CREATE TABLE projected_claim_conflicts (
+                graph_fingerprint TEXT NOT NULL
+                    REFERENCES graph_snapshots(graph_fingerprint) ON DELETE CASCADE,
+                ordinal INTEGER NOT NULL CHECK (ordinal >= 0),
+                left_claim_id TEXT NOT NULL,
+                right_claim_id TEXT NOT NULL,
+                record_json TEXT NOT NULL CHECK (json_valid(record_json)),
+                PRIMARY KEY (graph_fingerprint, ordinal),
+                CHECK (left_claim_id < right_claim_id)
+            ) STRICT, WITHOUT ROWID
+            """,
+            """
+            CREATE TABLE graph_projection_state (
+                singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+                graph_fingerprint TEXT NOT NULL UNIQUE
+                    REFERENCES graph_snapshots(graph_fingerprint) ON DELETE RESTRICT
             ) STRICT, WITHOUT ROWID
             """,
         ),
@@ -1927,6 +2031,369 @@ def _lexical_matches(
     )
 
 
+def _graph_text(value: object, path: str, *, maximum: int = MAX_JSON_DOCUMENT_BYTES) -> str:
+    if not isinstance(value, bytes) or len(value) > maximum:
+        raise GraphStorageError(f"stored {path} is not bounded byte text")
+    try:
+        return value.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise GraphStorageError(f"stored {path} is not valid UTF-8") from error
+
+
+def _graph_json_object(value: object, path: str) -> dict[str, object]:
+    if not isinstance(value, bytes):
+        raise GraphStorageError(f"stored {path} is not bounded JSON bytes")
+    try:
+        return cast(dict[str, object], parse_json_document(value, source=f"stored {path}"))
+    except IngestionError as error:
+        raise GraphStorageError(f"stored {path} is not bounded canonical JSON") from error
+
+
+def _graph_bounded_summary(
+    row: sqlite3.Row | tuple[object, ...] | None,
+    path: str,
+    *,
+    max_records: int,
+    max_bytes: int,
+) -> tuple[int, int]:
+    if row is None or len(row) != 2 or type(row[0]) is not int or type(row[1]) is not int:
+        raise GraphStorageError(f"stored {path} has an invalid size summary")
+    record_count = row[0]
+    byte_count = row[1]
+    if record_count < 0 or byte_count < 0:
+        raise GraphStorageError(f"stored {path} has a negative size summary")
+    if record_count > max_records:
+        raise GraphResourceLimitError(f"stored {path} has more than {max_records} records")
+    if byte_count > max_bytes:
+        raise GraphResourceLimitError(f"stored {path} exceeds {max_bytes} aggregate bytes")
+    return record_count, byte_count
+
+
+def _graph_projection_state(connection: sqlite3.Connection) -> GraphProjectionState | None:
+    count, _ = _graph_bounded_summary(
+        connection.execute(
+            """
+            SELECT count(*), coalesce(sum(
+                length(CAST(ledger_revision AS BLOB))
+                + length(CAST(policy_id AS BLOB))
+                + length(CAST(policy_fingerprint AS BLOB))
+                + length(CAST(graph_fingerprint AS BLOB))
+            ), 0)
+            FROM (
+                SELECT snapshot.ledger_revision, snapshot.policy_id,
+                       snapshot.policy_fingerprint, snapshot.graph_fingerprint
+                FROM graph_projection_state AS state
+                JOIN graph_snapshots AS snapshot
+                  ON snapshot.graph_fingerprint = state.graph_fingerprint
+                WHERE state.singleton = 1
+                LIMIT 2
+            )
+            """
+        ).fetchone(),
+        "graph projection state",
+        max_records=1,
+        max_bytes=512,
+    )
+    if count == 0:
+        return None
+    row = connection.execute(
+        """
+        SELECT CAST(snapshot.ledger_revision AS BLOB) AS ledger_revision,
+               CAST(snapshot.policy_id AS BLOB) AS policy_id,
+               CAST(snapshot.policy_fingerprint AS BLOB) AS policy_fingerprint,
+               CAST(snapshot.graph_fingerprint AS BLOB) AS graph_fingerprint
+        FROM graph_projection_state AS state
+        JOIN graph_snapshots AS snapshot
+          ON snapshot.graph_fingerprint = state.graph_fingerprint
+        WHERE state.singleton = 1
+        """
+    ).fetchone()
+    if row is None:
+        raise GraphStorageError("graph projection state changed during bounded read")
+    return GraphProjectionState(
+        ledger_revision=_graph_text(row["ledger_revision"], "graph ledger revision", maximum=71),
+        policy_id=_graph_text(row["policy_id"], "graph policy ID", maximum=135),
+        policy_fingerprint=_graph_text(
+            row["policy_fingerprint"], "graph policy fingerprint", maximum=71
+        ),
+        graph_fingerprint=_graph_text(row["graph_fingerprint"], "graph fingerprint", maximum=71),
+    )
+
+
+type _ProjectedTable = Literal[
+    "projected_entities", "projected_edges", "projected_claims", "projected_claim_conflicts"
+]
+
+_GRAPH_TABLE_COLUMNS: Final[dict[_ProjectedTable, tuple[str, ...]]] = {
+    "projected_entities": ("entity_id", "record_json"),
+    "projected_edges": (
+        "edge_id",
+        "source_entity_id",
+        "target_entity_id",
+        "relation_type",
+        "record_json",
+    ),
+    "projected_claims": ("claim_id", "subject_entity_id", "predicate", "record_json"),
+    "projected_claim_conflicts": (
+        "ordinal",
+        "left_claim_id",
+        "right_claim_id",
+        "record_json",
+    ),
+}
+
+
+def _graph_table_summary(
+    connection: sqlite3.Connection,
+    table: _ProjectedTable,
+    graph_fingerprint: str,
+    maximum: int,
+) -> tuple[int, int, int]:
+    selected_columns = ", ".join(_GRAPH_TABLE_COLUMNS[table])
+    fetched_byte_expression = " + ".join(
+        f"coalesce(length(CAST({column} AS BLOB)), 0)" for column in _GRAPH_TABLE_COLUMNS[table]
+    )
+    row = connection.execute(
+        f"""
+        SELECT count(*),
+               coalesce(sum(length(CAST(record_json AS BLOB))), 0),
+               coalesce(sum({fetched_byte_expression}), 0)
+        FROM (
+            SELECT {selected_columns} FROM {table}
+            WHERE graph_fingerprint = ? LIMIT ?
+        )
+        """,
+        (graph_fingerprint, maximum + 1),
+    ).fetchone()
+    if (
+        row is None
+        or len(row) != 3
+        or type(row[0]) is not int
+        or type(row[1]) is not int
+        or type(row[2]) is not int
+        or row[0] < 0
+        or row[1] < 0
+        or row[2] < row[1]
+    ):
+        raise GraphStorageError(f"stored {table} has an invalid size summary")
+    if row[0] > maximum:
+        raise GraphResourceLimitError(f"stored {table} has more than {maximum} records")
+    return row[0], row[1], row[2]
+
+
+def _graph_metadata_summary(
+    connection: sqlite3.Connection, graph_fingerprint: str
+) -> tuple[int, int, int]:
+    row = connection.execute(
+        """
+        SELECT count(*),
+               coalesce(sum(length(CAST(policy_json AS BLOB))), 0),
+               coalesce(sum(
+                   length(CAST(ledger_revision AS BLOB))
+                   + length(CAST(policy_id AS BLOB))
+                   + length(CAST(policy_fingerprint AS BLOB))
+                   + length(CAST(policy_json AS BLOB))
+                   + length(CAST(entity_count AS BLOB))
+                   + length(CAST(edge_count AS BLOB))
+                   + length(CAST(claim_count AS BLOB))
+                   + length(CAST(conflict_count AS BLOB))
+               ), 0)
+        FROM (
+            SELECT ledger_revision, policy_id, policy_fingerprint, policy_json,
+                   entity_count, edge_count, claim_count, conflict_count
+            FROM graph_snapshots WHERE graph_fingerprint = ? LIMIT 2
+        )
+        """,
+        (graph_fingerprint,),
+    ).fetchone()
+    if (
+        row is None
+        or len(row) != 3
+        or type(row[0]) is not int
+        or type(row[1]) is not int
+        or type(row[2]) is not int
+        or row[0] < 0
+        or row[1] < 0
+        or row[2] < row[1]
+    ):
+        raise GraphStorageError("stored graph metadata has an invalid size summary")
+    if row[0] > 1:
+        raise GraphStorageError("stored graph fingerprint is not unique")
+    if row[1] > MAX_GRAPH_SNAPSHOT_BYTES:
+        raise GraphResourceLimitError(
+            f"stored graph snapshot exceeds {MAX_GRAPH_SNAPSHOT_BYTES} bytes"
+        )
+    if row[2] - row[1] > 1_024:
+        raise GraphResourceLimitError("stored graph metadata exceeds 1024 index bytes")
+    return row[0], row[1], row[2]
+
+
+def _stored_graph_snapshot(connection: sqlite3.Connection, graph_fingerprint: str) -> GraphSnapshot:
+    metadata_count, policy_byte_count, _ = _graph_metadata_summary(connection, graph_fingerprint)
+    if metadata_count == 0:
+        raise StaleGraphError(f"graph snapshot does not exist: {graph_fingerprint}")
+    metadata = connection.execute(
+        """
+        SELECT CAST(ledger_revision AS BLOB) AS ledger_revision,
+               CAST(policy_id AS BLOB) AS policy_id,
+               CAST(policy_fingerprint AS BLOB) AS policy_fingerprint,
+               CAST(policy_json AS BLOB) AS policy_json,
+               entity_count, edge_count, claim_count, conflict_count
+        FROM graph_snapshots WHERE graph_fingerprint = ?
+        """,
+        (graph_fingerprint,),
+    ).fetchone()
+    if metadata is None:
+        raise GraphStorageError("graph metadata changed during bounded read")
+    counts: list[int] = []
+    for name in ("entity_count", "edge_count", "claim_count", "conflict_count"):
+        value = metadata[name]
+        if type(value) is not int or value < 0:
+            raise GraphStorageError(f"stored graph {name} is invalid")
+        counts.append(value)
+    maxima = (
+        MAX_PROJECTED_ENTITIES,
+        MAX_PROJECTED_EDGES,
+        MAX_PROJECTED_CLAIMS,
+        MAX_PROJECTED_CONFLICTS,
+    )
+    if any(count > maximum for count, maximum in zip(counts, maxima, strict=True)):
+        raise GraphResourceLimitError("stored graph snapshot count exceeds a hard limit")
+    if sum(counts) > MAX_PROJECTED_RECORDS:
+        raise GraphResourceLimitError("stored graph snapshot has too many records")
+
+    tables: tuple[_ProjectedTable, ...] = (
+        "projected_entities",
+        "projected_edges",
+        "projected_claims",
+        "projected_claim_conflicts",
+    )
+    summaries = tuple(
+        _graph_table_summary(connection, table, graph_fingerprint, maximum)
+        for table, maximum in zip(tables, maxima, strict=True)
+    )
+    if tuple(count for count, _, _ in summaries) != tuple(counts):
+        raise GraphStorageError("stored graph snapshot counts do not match projected rows")
+    policy_bytes = metadata["policy_json"]
+    if not isinstance(policy_bytes, bytes):
+        raise GraphStorageError("stored graph policy is not bounded JSON bytes")
+    if len(policy_bytes) != policy_byte_count:
+        raise GraphStorageError("stored graph policy changed during bounded read")
+    if policy_byte_count + sum(document_size for _, document_size, _ in summaries) > (
+        MAX_GRAPH_SNAPSHOT_BYTES
+    ):
+        raise GraphResourceLimitError(
+            f"stored graph snapshot exceeds {MAX_GRAPH_SNAPSHOT_BYTES} bytes"
+        )
+    duplicated_index_bytes = sum(
+        fetched_size - document_size for _, document_size, fetched_size in summaries
+    )
+    if duplicated_index_bytes > MAX_GRAPH_SNAPSHOT_BYTES:
+        raise GraphResourceLimitError(
+            f"stored graph index columns exceed {MAX_GRAPH_SNAPSHOT_BYTES} bytes"
+        )
+
+    entity_rows = connection.execute(
+        """
+        SELECT CAST(entity_id AS BLOB) AS entity_id, CAST(record_json AS BLOB) AS record_json
+        FROM projected_entities WHERE graph_fingerprint = ? ORDER BY entity_id
+        """,
+        (graph_fingerprint,),
+    ).fetchall()
+    edge_rows = connection.execute(
+        """
+        SELECT CAST(edge_id AS BLOB) AS edge_id,
+               CAST(source_entity_id AS BLOB) AS source_entity_id,
+               CAST(target_entity_id AS BLOB) AS target_entity_id,
+               CAST(relation_type AS BLOB) AS relation_type,
+               CAST(record_json AS BLOB) AS record_json
+        FROM projected_edges WHERE graph_fingerprint = ? ORDER BY edge_id
+        """,
+        (graph_fingerprint,),
+    ).fetchall()
+    claim_rows = connection.execute(
+        """
+        SELECT CAST(claim_id AS BLOB) AS claim_id,
+               CAST(subject_entity_id AS BLOB) AS subject_entity_id,
+               CAST(predicate AS BLOB) AS predicate,
+               CAST(record_json AS BLOB) AS record_json
+        FROM projected_claims WHERE graph_fingerprint = ? ORDER BY claim_id
+        """,
+        (graph_fingerprint,),
+    ).fetchall()
+    conflict_rows = connection.execute(
+        """
+        SELECT ordinal, CAST(left_claim_id AS BLOB) AS left_claim_id,
+               CAST(right_claim_id AS BLOB) AS right_claim_id,
+               CAST(record_json AS BLOB) AS record_json
+        FROM projected_claim_conflicts WHERE graph_fingerprint = ? ORDER BY ordinal
+        """,
+        (graph_fingerprint,),
+    ).fetchall()
+    result = restore_graph_snapshot(
+        ledger_revision=_graph_text(
+            metadata["ledger_revision"], "graph ledger revision", maximum=71
+        ),
+        policy_document=_graph_json_object(policy_bytes, "graph policy"),
+        entity_documents=tuple(
+            _graph_json_object(row["record_json"], "projected entity") for row in entity_rows
+        ),
+        edge_documents=tuple(
+            _graph_json_object(row["record_json"], "projected edge") for row in edge_rows
+        ),
+        claim_documents=tuple(
+            _graph_json_object(row["record_json"], "projected claim") for row in claim_rows
+        ),
+        conflict_documents=tuple(
+            _graph_json_object(row["record_json"], "projected conflict") for row in conflict_rows
+        ),
+    )
+    if result.policy.policy_id != _graph_text(
+        metadata["policy_id"], "graph policy ID", maximum=135
+    ):
+        raise GraphStorageError("stored graph policy ID does not match its document")
+    if result.policy.policy_fingerprint != _graph_text(
+        metadata["policy_fingerprint"], "graph policy fingerprint", maximum=71
+    ):
+        raise GraphStorageError("stored graph policy fingerprint does not match its document")
+    if result.graph_fingerprint != graph_fingerprint:
+        raise GraphStorageError("stored graph fingerprint does not match projected rows")
+    for row, entity in zip(entity_rows, result.entities, strict=True):
+        if _graph_text(row["entity_id"], "projected entity ID", maximum=132) != entity.entity_id:
+            raise GraphStorageError("projected entity identity does not match its document")
+    for row, edge in zip(edge_rows, result.edges, strict=True):
+        extracted = (
+            _graph_text(row["edge_id"], "projected edge ID", maximum=133),
+            _graph_text(row["source_entity_id"], "projected edge source", maximum=132),
+            _graph_text(row["target_entity_id"], "projected edge target", maximum=132),
+            _graph_text(row["relation_type"], "projected edge relation", maximum=128),
+        )
+        if extracted != (
+            edge.edge_id,
+            edge.source_entity_id,
+            edge.target_entity_id,
+            edge.relation_type,
+        ):
+            raise GraphStorageError("projected edge columns do not match its document")
+    for row, claim in zip(claim_rows, result.claims, strict=True):
+        extracted = (
+            _graph_text(row["claim_id"], "projected claim ID", maximum=134),
+            _graph_text(row["subject_entity_id"], "projected claim subject", maximum=132),
+            _graph_text(row["predicate"], "projected claim predicate", maximum=128),
+        )
+        if extracted != (claim.claim_id, claim.subject_entity_id, claim.predicate):
+            raise GraphStorageError("projected claim columns do not match its document")
+    for ordinal, (row, conflict) in enumerate(zip(conflict_rows, result.conflicts, strict=True)):
+        extracted = (
+            row["ordinal"],
+            _graph_text(row["left_claim_id"], "left conflict claim", maximum=134),
+            _graph_text(row["right_claim_id"], "right conflict claim", maximum=134),
+        )
+        if extracted != (ordinal, conflict.left_claim_id, conflict.right_claim_id):
+            raise GraphStorageError("projected conflict columns do not match its document")
+    return result
+
+
 class SQLiteLedgerRepository:
     """SQLite implementation of the typed ledger repository port."""
 
@@ -2092,6 +2559,218 @@ class SQLiteLedgerRepository:
                 raise RetrievalStorageError(
                     "could not read a canonical evidence snapshot"
                 ) from error
+
+    def graph_projection_state(self) -> GraphProjectionState | None:
+        """Return current derived graph identity without claiming freshness."""
+
+        with self._write_lock:
+            self._require_open()
+            return _graph_projection_state(self._connection)
+
+    def replace_graph_snapshot(self, snapshot: GraphSnapshot) -> GraphProjectionReceipt:
+        """Atomically replace derived temporal-graph state for an unchanged ledger."""
+
+        if not isinstance(snapshot, GraphSnapshot):
+            raise TypeError("snapshot must be a GraphSnapshot")
+        if snapshot.entities != tuple(sorted(snapshot.entities, key=lambda item: item.entity_id)):
+            raise GraphStorageError("projected entities must be in stable identity order")
+        if snapshot.edges != tuple(sorted(snapshot.edges, key=lambda item: item.edge_id)):
+            raise GraphStorageError("projected edges must be in stable identity order")
+        if snapshot.claims != tuple(sorted(snapshot.claims, key=lambda item: item.claim_id)):
+            raise GraphStorageError("projected claims must be in stable identity order")
+        if snapshot.conflicts != tuple(sorted(snapshot.conflicts)):
+            raise GraphStorageError("projected conflicts must be in stable identity order")
+        graph_fingerprint = snapshot.graph_fingerprint
+        policy_json = canonical_json(snapshot.policy.as_dict())
+        entity_rows = tuple(
+            (graph_fingerprint, entity.entity_id, canonical_json(entity.as_dict()))
+            for entity in snapshot.entities
+        )
+        edge_rows = tuple(
+            (
+                graph_fingerprint,
+                edge.edge_id,
+                edge.source_entity_id,
+                edge.target_entity_id,
+                edge.relation_type,
+                canonical_json(edge.as_dict()),
+            )
+            for edge in snapshot.edges
+        )
+        claim_rows = tuple(
+            (
+                graph_fingerprint,
+                claim.claim_id,
+                claim.subject_entity_id,
+                claim.predicate,
+                canonical_json(claim.as_dict()),
+            )
+            for claim in snapshot.claims
+        )
+        conflict_rows = tuple(
+            (
+                graph_fingerprint,
+                ordinal,
+                conflict.left_claim_id,
+                conflict.right_claim_id,
+                canonical_json(conflict.as_dict()),
+            )
+            for ordinal, conflict in enumerate(snapshot.conflicts)
+        )
+        encoded_size = len(policy_json.encode("utf-8")) + sum(
+            len(row[-1].encode("utf-8"))
+            for rows in (entity_rows, edge_rows, claim_rows, conflict_rows)
+            for row in rows
+        )
+        if encoded_size > MAX_GRAPH_SNAPSHOT_BYTES:
+            raise GraphResourceLimitError(
+                f"graph snapshot exceeds {MAX_GRAPH_SNAPSHOT_BYTES} stored bytes"
+            )
+        receipt = GraphProjectionReceipt(
+            ledger_revision=snapshot.ledger_revision,
+            policy_id=snapshot.policy.policy_id,
+            policy_fingerprint=snapshot.policy.policy_fingerprint,
+            graph_fingerprint=graph_fingerprint,
+            entity_count=len(snapshot.entities),
+            edge_count=len(snapshot.edges),
+            claim_count=len(snapshot.claims),
+            conflict_count=len(snapshot.conflicts),
+        )
+        with self._write_lock:
+            self._require_open()
+            transaction_started = False
+            try:
+                self._connection.execute("BEGIN IMMEDIATE")
+                transaction_started = True
+                if _ledger_revision(self._connection) != snapshot.ledger_revision:
+                    raise GraphRevisionMismatchError(
+                        "ledger changed while the temporal graph was being prepared"
+                    )
+                exists = self._connection.execute(
+                    "SELECT 1 FROM graph_snapshots WHERE graph_fingerprint = ?",
+                    (graph_fingerprint,),
+                ).fetchone()
+                if exists is None:
+                    self._connection.execute(
+                        """
+                        INSERT INTO graph_snapshots(
+                            graph_fingerprint, ledger_revision, policy_id, policy_fingerprint,
+                            policy_json, entity_count, edge_count, claim_count, conflict_count
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            graph_fingerprint,
+                            snapshot.ledger_revision,
+                            snapshot.policy.policy_id,
+                            snapshot.policy.policy_fingerprint,
+                            policy_json,
+                            len(snapshot.entities),
+                            len(snapshot.edges),
+                            len(snapshot.claims),
+                            len(snapshot.conflicts),
+                        ),
+                    )
+                    self._connection.executemany(
+                        "INSERT INTO projected_entities(graph_fingerprint, entity_id, record_json) "
+                        "VALUES (?, ?, ?)",
+                        entity_rows,
+                    )
+                    self._connection.executemany(
+                        """
+                        INSERT INTO projected_edges(
+                            graph_fingerprint, edge_id, source_entity_id, target_entity_id,
+                            relation_type, record_json
+                        ) VALUES (?, ?, ?, ?, ?, ?)
+                        """,
+                        edge_rows,
+                    )
+                    self._connection.executemany(
+                        """
+                        INSERT INTO projected_claims(
+                            graph_fingerprint, claim_id, subject_entity_id, predicate, record_json
+                        ) VALUES (?, ?, ?, ?, ?)
+                        """,
+                        claim_rows,
+                    )
+                    self._connection.executemany(
+                        """
+                        INSERT INTO projected_claim_conflicts(
+                            graph_fingerprint, ordinal, left_claim_id, right_claim_id, record_json
+                        ) VALUES (?, ?, ?, ?, ?)
+                        """,
+                        conflict_rows,
+                    )
+                persisted = _stored_graph_snapshot(self._connection, graph_fingerprint)
+                if persisted != snapshot:
+                    raise GraphStorageError("persisted graph snapshot differs from prepared state")
+                self._connection.execute(
+                    """
+                    INSERT INTO graph_projection_state(singleton, graph_fingerprint)
+                    VALUES (1, ?)
+                    ON CONFLICT(singleton) DO UPDATE SET
+                        graph_fingerprint = excluded.graph_fingerprint
+                    """,
+                    (graph_fingerprint,),
+                )
+                self._connection.execute(
+                    "DELETE FROM graph_snapshots WHERE graph_fingerprint <> ?",
+                    (graph_fingerprint,),
+                )
+                self._connection.execute("COMMIT")
+                transaction_started = False
+                return receipt
+            except BaseException as error:
+                if transaction_started:
+                    self._connection.execute("ROLLBACK")
+                if isinstance(error, GraphError):
+                    raise
+                if isinstance(error, RetrievalResourceLimitError):
+                    raise GraphResourceLimitError(str(error)) from error
+                if isinstance(error, RetrievalError):
+                    raise GraphStorageError(
+                        "could not fingerprint canonical graph evidence"
+                    ) from error
+                raise GraphStorageError("could not atomically rebuild temporal graph") from error
+
+    def graph_snapshot(self, graph_fingerprint: str) -> GraphSnapshot:
+        """Read and authenticate the current fresh graph snapshot in one transaction."""
+
+        with self._write_lock:
+            self._require_open()
+            transaction_started = False
+            try:
+                self._connection.execute("BEGIN")
+                transaction_started = True
+                state = _graph_projection_state(self._connection)
+                if state is None:
+                    raise StaleGraphError("temporal graph has not been built for this ledger")
+                if graph_fingerprint != state.graph_fingerprint:
+                    raise StaleGraphError(
+                        f"requested graph {graph_fingerprint} is not current "
+                        f"{state.graph_fingerprint}"
+                    )
+                revision = _ledger_revision(self._connection)
+                if revision != state.ledger_revision:
+                    raise StaleGraphError(
+                        f"temporal graph covers {state.ledger_revision}, "
+                        f"current ledger is {revision}"
+                    )
+                snapshot = _stored_graph_snapshot(self._connection, graph_fingerprint)
+                self._connection.execute("COMMIT")
+                transaction_started = False
+                return snapshot
+            except BaseException as error:
+                if transaction_started:
+                    self._connection.execute("ROLLBACK")
+                if isinstance(error, GraphError):
+                    raise
+                if isinstance(error, RetrievalResourceLimitError):
+                    raise GraphResourceLimitError(str(error)) from error
+                if isinstance(error, RetrievalError):
+                    raise GraphStorageError(
+                        "could not fingerprint canonical graph evidence"
+                    ) from error
+                raise GraphStorageError("could not read temporal graph snapshot") from error
 
     def lexical_index_state(self) -> IndexState | None:
         """Return persisted derived-index state without claiming freshness."""

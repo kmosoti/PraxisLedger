@@ -1,0 +1,14 @@
+{
+  "schema_version": "praxisledger.traversal_request/v1",
+  "request_id": "trav_contract_fixture",
+  "graph_fingerprint": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+  "start_entity_ids": ["ent_praxisledger"],
+  "as_of": "2026-07-21T18:00:00Z",
+  "direction": "outgoing",
+  "max_depth": 2,
+  "max_entities": 10,
+  "max_edges": 20,
+  "max_claims": 20,
+  "relation_types": [],
+  "include_inactive": true
+}

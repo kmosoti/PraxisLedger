@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.praxisledger.dev/v1/projection_policy.schema.json",
+  "title": "PraxisLedger Temporal Graph Projection Policy v1",
+  "description": "Closed mapping from reserved observation kinds to explicit graph operations.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "policy_id", "operations", "limits"],
+  "properties": {
+    "schema_version": {"const": "praxisledger.projection_policy/v1"},
+    "policy_id": {
+      "type": "string",
+      "pattern": "^policy_[a-z0-9][a-z0-9._-]{0,127}$"
+    },
+    "operations": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "entity_asserted", "edge_asserted", "edge_retracted", "edge_superseded",
+        "claim_asserted", "claim_retracted", "claim_superseded", "claim_contradicted"
+      ],
+      "properties": {
+        "entity_asserted": {"$ref": "#/$defs/typeName"},
+        "edge_asserted": {"$ref": "#/$defs/typeName"},
+        "edge_retracted": {"$ref": "#/$defs/typeName"},
+        "edge_superseded": {"$ref": "#/$defs/typeName"},
+        "claim_asserted": {"$ref": "#/$defs/typeName"},
+        "claim_retracted": {"$ref": "#/$defs/typeName"},
+        "claim_superseded": {"$ref": "#/$defs/typeName"},
+        "claim_contradicted": {"$ref": "#/$defs/typeName"}
+      }
+    },
+    "limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "max_operations", "max_entities", "max_edges", "max_claims", "max_conflicts"
+      ],
+      "properties": {
+        "max_operations": {"type": "integer", "minimum": 1, "maximum": 10000},
+        "max_entities": {"type": "integer", "minimum": 1, "maximum": 5000},
+        "max_edges": {"type": "integer", "minimum": 1, "maximum": 5000},
+        "max_claims": {"type": "integer", "minimum": 1, "maximum": 5000},
+        "max_conflicts": {"type": "integer", "minimum": 1, "maximum": 5000}
+      }
+    }
+  },
+  "$defs": {
+    "typeName": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$"
+    }
+  }
+}

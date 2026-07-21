@@ -1,0 +1,65 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.praxisledger.dev/v1/graph_projection_result.schema.json",
+  "title": "PraxisLedger Graph Projection Result v1",
+  "description": "Versioned receipt for an atomic revision-bound temporal graph rebuild.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "ok", "operation"],
+  "properties": {
+    "schema_version": {"const": "praxisledger.graph_projection_result/v1"},
+    "ok": {"type": "boolean"},
+    "operation": {"const": "rebuild"},
+    "ledger_revision": {"$ref": "#/$defs/digest"},
+    "policy_id": {
+      "type": "string",
+      "pattern": "^policy_[a-z0-9][a-z0-9._-]{0,127}$"
+    },
+    "policy_fingerprint": {"$ref": "#/$defs/digest"},
+    "graph_fingerprint": {"$ref": "#/$defs/digest"},
+    "entity_count": {"type": "integer", "minimum": 0, "maximum": 5000},
+    "edge_count": {"type": "integer", "minimum": 0, "maximum": 5000},
+    "claim_count": {"type": "integer", "minimum": 0, "maximum": 5000},
+    "conflict_count": {"type": "integer", "minimum": 0, "maximum": 5000},
+    "error": {"$ref": "#/$defs/error"}
+  },
+  "oneOf": [
+    {
+      "properties": {"ok": {"const": true}},
+      "required": [
+        "ledger_revision", "policy_id", "policy_fingerprint", "graph_fingerprint",
+        "entity_count", "edge_count", "claim_count", "conflict_count"
+      ],
+      "not": {"required": ["error"]}
+    },
+    {
+      "properties": {"ok": {"const": false}},
+      "required": ["error"],
+      "not": {
+        "anyOf": [
+          {"required": ["ledger_revision"]}, {"required": ["policy_id"]},
+          {"required": ["policy_fingerprint"]}, {"required": ["graph_fingerprint"]},
+          {"required": ["entity_count"]}, {"required": ["edge_count"]},
+          {"required": ["claim_count"]}, {"required": ["conflict_count"]}
+        ]
+      }
+    }
+  ],
+  "$defs": {
+    "digest": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+    "error": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "message"],
+      "properties": {
+        "code": {
+          "enum": [
+            "invalid_policy", "invalid_projection", "resource_limit",
+            "revision_mismatch", "storage_failure"
+          ]
+        },
+        "message": {"type": "string", "minLength": 1, "maxLength": 4096}
+      }
+    }
+  }
+}

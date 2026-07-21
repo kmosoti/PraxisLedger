@@ -99,7 +99,13 @@ def test_retrieval_request_requires_composite_observation_identity_and_work() ->
 
 @pytest.mark.parametrize(
     "name",
-    ("retrieval_result", "index_result", "projection_result"),
+    (
+        "graph_projection_result",
+        "index_result",
+        "projection_result",
+        "retrieval_result",
+        "traversal_result",
+    ),
 )
 def test_new_result_contracts_separate_success_from_failure(name: str) -> None:
     validator = _validator(name)
@@ -133,3 +139,26 @@ def test_runtime_retrieval_index_and_projection_results_satisfy_contracts(
     assert list(_validator("index_result").iter_errors(index_result.as_dict())) == []
     assert list(_validator("retrieval_result").iter_errors(retrieval_result.as_dict())) == []
     assert list(_validator("projection_result").iter_errors(projection_result.as_dict())) == []
+
+
+def test_runtime_graph_policy_projection_request_and_traversal_satisfy_contracts(
+    tmp_path: Path,
+) -> None:
+    graph = REPO_ROOT / "fixtures/graph"
+    policy = _load_json(graph / "projection-policy-v1.json")
+    historical = _load_json(graph / "historical-request-v1.json")
+    wrapper = _load_json(graph / "canonical-events-v1.json")
+    events = cast(list[dict[str, object]], wrapper["events"])
+
+    with Ledger.open(tmp_path / "ledger") as ledger:
+        for event in events:
+            ledger.ingest_event(event)
+        projection_result = ledger.rebuild_graph(policy)
+        traversal_result = ledger.traverse_graph(historical)
+
+    assert list(_validator("projection_policy").iter_errors(policy)) == []
+    assert list(_validator("traversal_request").iter_errors(historical)) == []
+    assert (
+        list(_validator("graph_projection_result").iter_errors(projection_result.as_dict())) == []
+    )
+    assert list(_validator("traversal_result").iter_errors(traversal_result.as_dict())) == []

@@ -16,6 +16,20 @@ from praxisledger.artifacts import (
     ArtifactTooLargeError,
     FilesystemArtifactStore,
 )
+from praxisledger.graph_projection import (
+    GraphProjectionReceipt,
+    GraphProjectionState,
+    GraphSnapshot,
+    ProjectionPolicy,
+    build_graph_snapshot,
+    parse_projection_policy,
+)
+from praxisledger.graph_traversal import (
+    TraversalRequest,
+    TraversalResult,
+    parse_traversal_request,
+    traverse_graph,
+)
 from praxisledger.ingestion import (
     ArtifactRecord,
     EvidenceEventRecord,
@@ -91,6 +105,15 @@ class LedgerRepository(Protocol):
 
     def evidence_snapshot(self) -> EvidenceSnapshot:
         """Return bounded canonical records captured at one revision."""
+
+    def graph_projection_state(self) -> GraphProjectionState | None:
+        """Return derived graph state without claiming freshness."""
+
+    def replace_graph_snapshot(self, snapshot: GraphSnapshot) -> GraphProjectionReceipt:
+        """Atomically replace the derived graph projection."""
+
+    def graph_snapshot(self, graph_fingerprint: str) -> GraphSnapshot:
+        """Return the current fresh graph snapshot matching the exact fingerprint."""
 
     def lexical_index_state(self) -> IndexState | None:
         """Return derived lexical-index state without claiming freshness."""
@@ -349,6 +372,31 @@ class Ledger:
 
         snapshot = self.repository.evidence_snapshot()
         return publish_markdown_projection(snapshot, ledger_revision, output_path)
+
+    def graph_projection_state(self) -> GraphProjectionState | None:
+        """Return current graph identity without an implicit freshness claim."""
+
+        return self.repository.graph_projection_state()
+
+    def rebuild_graph(
+        self, policy: ProjectionPolicy | Mapping[str, object]
+    ) -> GraphProjectionReceipt:
+        """Build and atomically publish a complete graph from canonical observations."""
+
+        parsed = parse_projection_policy(
+            policy.as_dict() if isinstance(policy, ProjectionPolicy) else policy
+        )
+        snapshot = build_graph_snapshot(self.repository.evidence_snapshot(), parsed)
+        return self.repository.replace_graph_snapshot(snapshot)
+
+    def traverse_graph(self, request: TraversalRequest | Mapping[str, object]) -> TraversalResult:
+        """Traverse one exact current graph snapshot with bounded temporal semantics."""
+
+        parsed = parse_traversal_request(
+            request.as_dict() if isinstance(request, TraversalRequest) else request
+        )
+        snapshot = self.repository.graph_snapshot(parsed.graph_fingerprint)
+        return traverse_graph(snapshot, parsed)
 
     def _resolve_lexical_content(self, source: LexicalSource) -> str:
         if source.source_kind == "artifact":

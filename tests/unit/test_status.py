@@ -27,9 +27,9 @@ def test_project_status_is_truthful_and_returns_fresh_lists() -> None:
             "exact-retrieval",
             "lexical-retrieval",
             "markdown-projection",
+            "temporal-graph",
         ],
         "planned": [
-            "temporal-graph",
             "evidence-bound-reasoning",
             "okf-compatible-projection",
             "vector-fallback",
@@ -38,5 +38,5 @@ def test_project_status_is_truthful_and_returns_fresh_lists() -> None:
         ],
     }
 
-    first["implemented"].append("temporal-graph")
-    assert "temporal-graph" not in second["implemented"]
+    first["implemented"].append("answer-generation")
+    assert "answer-generation" not in second["implemented"]

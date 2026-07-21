@@ -14,6 +14,20 @@ from typing import Any, TextIO, cast
 from praxisledger._version import VERSION
 from praxisledger.artifacts import DEFAULT_MAX_ARTIFACT_BYTES
 from praxisledger.contracts import SCHEMA_NAMES, load_schema, schema_summaries
+from praxisledger.graph_projection import (
+    GraphError,
+    GraphProjectionReceipt,
+    GraphStorageError,
+    ProjectionPolicyError,
+    graph_projection_failure_document,
+    parse_projection_policy,
+)
+from praxisledger.graph_traversal import (
+    TraversalResult,
+    TraversalValidationError,
+    parse_traversal_request,
+    traversal_failure_document,
+)
 from praxisledger.ingestion import (
     MAX_JSON_DOCUMENT_BYTES,
     IngestionError,
@@ -297,6 +311,82 @@ def _emit_projection_success(receipt: ProjectionReceipt, output_format: str) -> 
     return 0
 
 
+def _graph_rebuild(args: argparse.Namespace) -> int:
+    try:
+        try:
+            raw_document = _read_bounded(args.policy, MAX_JSON_DOCUMENT_BYTES, "graph policy")
+            document = parse_json_document(raw_document, source="graph policy")
+        except IngestionError as error:
+            raise ProjectionPolicyError(str(error)) from error
+        policy = parse_projection_policy(document)
+        with Ledger.open(args.application_directory) as ledger:
+            receipt = ledger.rebuild_graph(policy)
+    except GraphError as error:
+        if args.output_format == "json":
+            _emit_json(graph_projection_failure_document(error), stream=sys.stderr)
+        else:
+            print(f"{error.code}: {error}", file=sys.stderr)
+        return error.exit_code
+    except (OSError, RuntimeError, ValueError) as error:
+        failure = GraphStorageError(f"could not open or use the local ledger: {error}")
+        if args.output_format == "json":
+            _emit_json(graph_projection_failure_document(failure), stream=sys.stderr)
+        else:
+            print(f"{failure.code}: {failure}", file=sys.stderr)
+        return failure.exit_code
+    return _emit_graph_projection_success(receipt, args.output_format)
+
+
+def _emit_graph_projection_success(receipt: GraphProjectionReceipt, output_format: str) -> int:
+    if output_format == "json":
+        _emit_json(receipt.as_dict())
+    else:
+        print(
+            f"rebuild {receipt.ledger_revision} {receipt.entity_count} entities "
+            f"{receipt.edge_count} edges {receipt.claim_count} claims "
+            f"{receipt.conflict_count} conflicts {receipt.graph_fingerprint}"
+        )
+    return 0
+
+
+def _graph_traverse(args: argparse.Namespace) -> int:
+    try:
+        try:
+            raw_document = _read_bounded(args.request, MAX_JSON_DOCUMENT_BYTES, "traversal request")
+            document = parse_json_document(raw_document, source="traversal request")
+        except IngestionError as error:
+            raise TraversalValidationError(str(error)) from error
+        request = parse_traversal_request(document)
+        with Ledger.open(args.application_directory) as ledger:
+            result = ledger.traverse_graph(request)
+    except GraphError as error:
+        if args.output_format == "json":
+            _emit_json(traversal_failure_document(error), stream=sys.stderr)
+        else:
+            print(f"{error.code}: {error}", file=sys.stderr)
+        return error.exit_code
+    except (OSError, RuntimeError, ValueError) as error:
+        failure = GraphStorageError(f"could not open or use the local ledger: {error}")
+        if args.output_format == "json":
+            _emit_json(traversal_failure_document(failure), stream=sys.stderr)
+        else:
+            print(f"{failure.code}: {failure}", file=sys.stderr)
+        return failure.exit_code
+    return _emit_graph_traversal_success(result, args.output_format)
+
+
+def _emit_graph_traversal_success(result: TraversalResult, output_format: str) -> int:
+    if output_format == "json":
+        _emit_json(result.as_dict())
+    else:
+        print(
+            f"{result.request_id} {result.graph_fingerprint} {result.as_of} "
+            f"{len(result.entities)} entities {len(result.edges)} edges "
+            f"{len(result.claims)} claims {result.result_fingerprint}"
+        )
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Create the CLI parser without side effects."""
 
@@ -387,6 +477,32 @@ def build_parser() -> argparse.ArgumentParser:
     markdown.add_argument("--output", required=True, help="New Markdown output path.")
     _add_output_format(markdown)
     markdown.set_defaults(handler=_project_markdown)
+
+    graph = commands.add_parser("graph", help="Project and traverse the temporal graph.")
+    graph_commands = graph.add_subparsers(dest="graph_command", required=True)
+    graph_rebuild = graph_commands.add_parser(
+        "rebuild", help="Rebuild the complete revision-bound temporal graph."
+    )
+    graph_rebuild.add_argument(
+        "--application-directory", required=True, help="Local ledger application directory."
+    )
+    graph_rebuild.add_argument(
+        "--policy", required=True, help="Projection-policy-v1 JSON document path."
+    )
+    _add_output_format(graph_rebuild)
+    graph_rebuild.set_defaults(handler=_graph_rebuild)
+
+    graph_traverse = graph_commands.add_parser(
+        "traverse", help="Traverse one exact temporal graph snapshot."
+    )
+    graph_traverse.add_argument(
+        "--application-directory", required=True, help="Local ledger application directory."
+    )
+    graph_traverse.add_argument(
+        "--request", required=True, help="Traversal-request-v1 JSON document path."
+    )
+    _add_output_format(graph_traverse)
+    graph_traverse.set_defaults(handler=_graph_traverse)
 
     return parser
 

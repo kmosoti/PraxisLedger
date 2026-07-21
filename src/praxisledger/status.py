@@ -1,4 +1,4 @@
-"""Truthful project-status reporting for the MVP milestone."""
+"""Truthful project-status reporting after the PL-05 Alpha graph slice."""
 
 from typing import Final, TypedDict
 
@@ -26,9 +26,9 @@ _IMPLEMENTED: Final[tuple[str, ...]] = (
     "exact-retrieval",
     "lexical-retrieval",
     "markdown-projection",
+    "temporal-graph",
 )
 _PLANNED: Final[tuple[str, ...]] = (
-    "temporal-graph",
     "evidence-bound-reasoning",
     "okf-compatible-projection",
     "vector-fallback",
@@ -38,7 +38,7 @@ _PLANNED: Final[tuple[str, ...]] = (
 
 
 def project_status() -> ProjectStatus:
-    """Return status without claiming post-MVP capabilities."""
+    """Return status without claiming the incomplete Alpha reasoning milestone."""
 
     return {
         "schema_version": "praxisledger.project-status/v1",

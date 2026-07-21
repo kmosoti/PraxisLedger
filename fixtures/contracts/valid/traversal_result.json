@@ -1,0 +1,29 @@
+{
+  "schema_version": "praxisledger.traversal_result/v1",
+  "ok": true,
+  "request_id": "trav_contract_fixture",
+  "ledger_revision": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+  "graph_fingerprint": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+  "as_of": "2026-07-21T18:00:00Z",
+  "entities": [
+    {
+      "depth": 0,
+      "document": {
+        "schema_version": "praxisledger.entity/v1",
+        "entity_id": "ent_praxisledger",
+        "entity_type": "software.repository",
+        "name": "PraxisLedger",
+        "aliases": ["praxisledger"],
+        "first_observed_at": "2026-07-20T12:00:00Z",
+        "evidence_refs": [
+          {"event_id": "evt_bootstrap_report", "observation_id": "obs_project_boundary"}
+        ],
+        "attributes": {"milestone": "bootstrap"}
+      }
+    }
+  ],
+  "edges": [],
+  "claims": [],
+  "conflicts": [],
+  "result_fingerprint": "sha256:4444444444444444444444444444444444444444444444444444444444444444"
+}

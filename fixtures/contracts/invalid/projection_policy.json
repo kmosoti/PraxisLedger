@@ -1,0 +1,21 @@
+{
+  "schema_version": "praxisledger.projection_policy/v1",
+  "policy_id": "policy_temporal_graph_v1",
+  "operations": {
+    "entity_asserted": "entity.asserted",
+    "edge_asserted": "edge.asserted",
+    "edge_retracted": "edge.retracted",
+    "edge_superseded": "edge.superseded",
+    "claim_asserted": "claim.asserted",
+    "claim_retracted": "claim.retracted",
+    "claim_superseded": "claim.superseded",
+    "claim_contradicted": "claim.contradicted"
+  },
+  "limits": {
+    "max_operations": 10001,
+    "max_entities": 5000,
+    "max_edges": 5000,
+    "max_claims": 5000,
+    "max_conflicts": 5000
+  }
+}

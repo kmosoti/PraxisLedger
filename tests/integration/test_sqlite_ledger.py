@@ -41,11 +41,17 @@ EXPECTED_TABLES = (
     "evidence_events",
     "evidence_links",
     "graph_edges",
+    "graph_projection_state",
+    "graph_snapshots",
     "lexical_fts",
     "lexical_index_state",
     "lexical_sources",
     "observation_entities",
     "observations",
+    "projected_claim_conflicts",
+    "projected_claims",
+    "projected_edges",
+    "projected_entities",
     "projection_metadata",
     "schema_migrations",
 )
@@ -111,6 +117,7 @@ def test_reopen_is_idempotent_and_schema_fingerprint_is_reproducible(tmp_path: P
         (2, "derived_projections"),
         (3, "observation_order"),
         (4, "lexical_retrieval"),
+        (5, "temporal_graph_projection"),
     ]
 
 
@@ -151,7 +158,7 @@ def test_checked_in_v1_fixture_upgrades_without_losing_identity(tmp_path: Path) 
         "obs_migration_fixture",
         "ent_migration_fixture",
     )
-    assert versions == [(1,), (2,), (3,), (4,)]
+    assert versions == [(1,), (2,), (3,), (4,), (5,)]
 
 
 def test_v3_migration_backfills_legacy_observation_order_deterministically(
@@ -323,21 +330,21 @@ def test_failed_migration_rolls_back_schema_and_version(tmp_path: Path) -> None:
         _configure_connection(connection, 1_000)
         _ensure_migration_table(connection)
         broken = Migration(
-            version=5,
+            version=6,
             name="broken",
             statements=(
                 "CREATE TABLE migration_should_rollback(value TEXT) STRICT",
                 "THIS IS NOT SQL",
             ),
         )
-        with pytest.raises(MigrationError, match=r"migration 5 .* failed"):
+        with pytest.raises(MigrationError, match=r"migration 6 .* failed"):
             _apply_migrations(connection, (*_current_migrations(), broken))
 
         table = connection.execute(
             "SELECT name FROM sqlite_schema WHERE name = 'migration_should_rollback'"
         ).fetchone()
         version = connection.execute(
-            "SELECT version FROM schema_migrations WHERE version = 5"
+            "SELECT version FROM schema_migrations WHERE version = 6"
         ).fetchone()
         assert table is None
         assert version is None
@@ -394,6 +401,7 @@ def test_interrupted_migration_rolls_back_and_recovers_on_reopen(tmp_path: Path)
         (2, "derived_projections"),
         (3, "observation_order"),
         (4, "lexical_retrieval"),
+        (5, "temporal_graph_projection"),
     ]
 
 
@@ -656,6 +664,7 @@ def test_close_is_idempotent_and_migration_names_are_ordered(tmp_path: Path) -> 
         "derived_projections",
         "observation_order",
         "lexical_retrieval",
+        "temporal_graph_projection",
     )
 
 

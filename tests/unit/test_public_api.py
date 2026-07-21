@@ -29,6 +29,7 @@ def test_embedded_sdk_exports_only_implemented_boundaries(tmp_path: Path) -> Non
         "CaseAssessment",
         "CaseResult",
         "ClaimAssessment",
+        "ClaimConflict",
         "CorpusValidationError",
         "EvaluationAdapter",
         "EvaluationCase",
@@ -40,9 +41,18 @@ def test_embedded_sdk_exports_only_implemented_boundaries(tmp_path: Path) -> Non
         "EvaluationRun",
         "EvaluationTask",
         "EvidenceEventRecord",
+        "EvidenceReference",
         "EventSource",
         "ExactSelector",
         "FilesystemArtifactStore",
+        "GraphError",
+        "GraphProjectionReceipt",
+        "GraphProjectionState",
+        "GraphResourceLimitError",
+        "GraphRevisionMismatchError",
+        "GraphSnapshot",
+        "GraphStorageError",
+        "GraphValidationError",
         "IndexReceipt",
         "IndexState",
         "IngestReceipt",
@@ -56,12 +66,19 @@ def test_embedded_sdk_exports_only_implemented_boundaries(tmp_path: Path) -> Non
         "LedgerRepository",
         "LedgerSettings",
         "LexicalClause",
+        "LifecycleChange",
         "MeasuredCaseResult",
         "MissingReferenceError",
         "ObservationRecord",
+        "ProjectedClaim",
+        "ProjectedEdge",
+        "ProjectedEntity",
         "ProjectionError",
+        "ProjectionLimits",
         "ProjectionOutputError",
         "ProjectionOutputExistsError",
+        "ProjectionPolicy",
+        "ProjectionPolicyError",
         "ProjectionReceipt",
         "ProjectionValidationError",
         "ReportProvenance",
@@ -74,19 +91,27 @@ def test_embedded_sdk_exports_only_implemented_boundaries(tmp_path: Path) -> Non
         "RetrievalRevisionMismatchError",
         "RetrievalStorageError",
         "RetrievalValidationError",
+        "StaleGraphError",
         "StaleIndexError",
         "StoredArtifact",
+        "TraversalRequest",
+        "TraversalResult",
+        "TraversalValidationError",
         "UnsafeArtifactPathError",
         "UnsupportedSchemaVersionError",
         "UnsupportedStorageEncodingError",
         "__version__",
         "build_evaluation_report",
+        "build_graph_snapshot",
         "compile_lexical_query",
+        "default_projection_policy",
         "digest_bytes",
         "evaluate_corpus",
         "load_evaluation_corpus",
         "parse_evaluation_report",
+        "parse_projection_policy",
         "parse_retrieval_request",
+        "parse_traversal_request",
         "project_status",
         "run_evaluation_adapter",
         "validate_artifact_digest",
@@ -96,7 +121,7 @@ def test_embedded_sdk_exports_only_implemented_boundaries(tmp_path: Path) -> Non
     assert not hasattr(praxisledger, "ingest")
 
     with praxisledger.Ledger.open(tmp_path / "ledger") as ledger:
-        assert ledger.schema_version == 4
+        assert ledger.schema_version == 5
         assert ledger.integrity_check() == ("ok",)
         assert ledger.artifact_root.name == "artifacts"
         assert callable(ledger.ingest_artifact)
@@ -104,6 +129,8 @@ def test_embedded_sdk_exports_only_implemented_boundaries(tmp_path: Path) -> Non
         assert callable(ledger.rebuild_index)
         assert callable(ledger.retrieve)
         assert callable(ledger.project_markdown)
+        assert callable(ledger.rebuild_graph)
+        assert callable(ledger.traverse_graph)
 
     with praxisledger.FilesystemArtifactStore.open(tmp_path / "artifacts") as store:
         assert _round_trip_artifact(store, b"public artifact") == b"public artifact"
@@ -120,7 +147,8 @@ def test_mvp_status_reports_only_completed_end_to_end_capabilities() -> None:
     assert "artifact-ingestion" in status["implemented"]
     assert "lexical-retrieval" in status["implemented"]
     assert "markdown-projection" in status["implemented"]
-    assert "temporal-graph" in status["planned"]
+    assert "temporal-graph" in status["implemented"]
+    assert "evidence-bound-reasoning" in status["planned"]
 
 
 def test_ledger_close_attempts_both_resources_and_preserves_failures() -> None:

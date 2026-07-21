@@ -1,0 +1,264 @@
+{
+  "events": [
+    {
+      "schema_version": "praxisledger.evidence_event/v1",
+      "event_id": "evt_graph_assertions",
+      "event_type": "graph.assertions.recorded",
+      "observed_at": "2026-01-01T00:00:00Z",
+      "recorded_at": "2026-01-01T00:00:01Z",
+      "source": {"system": "praxisledger-fixture", "producer": "repository-owner"},
+      "observations": [
+        {
+          "observation_id": "obs_entity_alpha",
+          "kind": "entity.asserted",
+          "body": "Alpha is an explicitly observed repository.",
+          "attributes": {
+            "document": {
+              "schema_version": "praxisledger.entity/v1",
+              "entity_id": "ent_alpha",
+              "entity_type": "software.repository",
+              "name": "Alpha",
+              "aliases": ["alpha"],
+              "first_observed_at": "2026-01-01T00:00:00Z",
+              "evidence_refs": [
+                {"event_id": "evt_graph_assertions", "observation_id": "obs_entity_alpha"}
+              ],
+              "attributes": {"fixture_order": 1}
+            }
+          }
+        },
+        {
+          "observation_id": "obs_entity_beta",
+          "kind": "entity.asserted",
+          "body": "Beta is an explicitly observed service.",
+          "attributes": {
+            "document": {
+              "schema_version": "praxisledger.entity/v1",
+              "entity_id": "ent_beta",
+              "entity_type": "software.service",
+              "name": "Beta",
+              "aliases": [],
+              "first_observed_at": "2026-01-01T00:00:00Z",
+              "evidence_refs": [
+                {"event_id": "evt_graph_assertions", "observation_id": "obs_entity_beta"}
+              ],
+              "attributes": {"fixture_order": 2}
+            }
+          }
+        },
+        {
+          "observation_id": "obs_entity_gamma",
+          "kind": "entity.asserted",
+          "body": "Gamma is an explicitly observed capability.",
+          "attributes": {
+            "document": {
+              "schema_version": "praxisledger.entity/v1",
+              "entity_id": "ent_gamma",
+              "entity_type": "capability",
+              "name": "Gamma",
+              "aliases": [],
+              "first_observed_at": "2026-01-01T00:00:00Z",
+              "evidence_refs": [
+                {"event_id": "evt_graph_assertions", "observation_id": "obs_entity_gamma"}
+              ],
+              "attributes": {"fixture_order": 3}
+            }
+          }
+        },
+        {
+          "observation_id": "obs_edge_alpha_beta_old",
+          "kind": "edge.asserted",
+          "body": "Alpha used the original Beta relation.",
+          "attributes": {
+            "document": {
+              "schema_version": "praxisledger.graph_edge/v1",
+              "edge_id": "edge_alpha_uses_beta_old",
+              "source_entity_id": "ent_alpha",
+              "target_entity_id": "ent_beta",
+              "relation_type": "uses.service",
+              "valid_from": "2026-01-01T00:00:00Z",
+              "valid_until": null,
+              "confidence": 1,
+              "status": "active",
+              "evidence_refs": [
+                {
+                  "event_id": "evt_graph_assertions",
+                  "observation_id": "obs_edge_alpha_beta_old"
+                }
+              ],
+              "supersedes_edge_ids": []
+            }
+          }
+        },
+        {
+          "observation_id": "obs_edge_beta_gamma",
+          "kind": "edge.asserted",
+          "body": "Beta provided Gamma.",
+          "attributes": {
+            "document": {
+              "schema_version": "praxisledger.graph_edge/v1",
+              "edge_id": "edge_beta_provides_gamma",
+              "source_entity_id": "ent_beta",
+              "target_entity_id": "ent_gamma",
+              "relation_type": "provides.capability",
+              "valid_from": "2026-01-01T00:00:00Z",
+              "valid_until": null,
+              "confidence": 0.9,
+              "status": "active",
+              "evidence_refs": [
+                {"event_id": "evt_graph_assertions", "observation_id": "obs_edge_beta_gamma"}
+              ],
+              "supersedes_edge_ids": []
+            }
+          }
+        },
+        {
+          "observation_id": "obs_claim_mode_old",
+          "kind": "claim.asserted",
+          "body": "Alpha used legacy mode.",
+          "attributes": {
+            "document": {
+              "schema_version": "praxisledger.claim/v1",
+              "claim_id": "claim_alpha_mode_old",
+              "subject_entity_id": "ent_alpha",
+              "predicate": "capability.mode",
+              "object": {"value": "legacy"},
+              "valid_from": "2026-01-01T00:00:00Z",
+              "valid_until": null,
+              "confidence": 0.8,
+              "status": "accepted",
+              "derived_at": "2026-01-01T00:00:01Z",
+              "evidence_refs": [
+                {"event_id": "evt_graph_assertions", "observation_id": "obs_claim_mode_old"}
+              ],
+              "supersedes_claim_ids": []
+            }
+          }
+        },
+        {
+          "observation_id": "obs_ordinary_ignored",
+          "kind": "note.recorded",
+          "body": "This ordinary observation must never create graph state.",
+          "attributes": {"entity_id": "ent_hidden"}
+        }
+      ]
+    },
+    {
+      "schema_version": "praxisledger.evidence_event/v1",
+      "event_id": "evt_graph_march",
+      "event_type": "graph.lifecycle.recorded",
+      "observed_at": "2026-03-01T00:00:00Z",
+      "recorded_at": "2026-03-01T00:00:01Z",
+      "source": {"system": "praxisledger-fixture", "producer": "repository-owner"},
+      "observations": [
+        {
+          "observation_id": "obs_edge_alpha_beta_new",
+          "kind": "edge.asserted",
+          "body": "Alpha began using the revised Beta relation.",
+          "attributes": {
+            "document": {
+              "schema_version": "praxisledger.graph_edge/v1",
+              "edge_id": "edge_alpha_uses_beta_new",
+              "source_entity_id": "ent_alpha",
+              "target_entity_id": "ent_beta",
+              "relation_type": "uses.service",
+              "valid_from": "2026-03-01T00:00:00Z",
+              "valid_until": null,
+              "confidence": 1,
+              "status": "active",
+              "evidence_refs": [
+                {"event_id": "evt_graph_march", "observation_id": "obs_edge_alpha_beta_new"}
+              ],
+              "supersedes_edge_ids": []
+            }
+          }
+        },
+        {
+          "observation_id": "obs_edge_alpha_beta_superseded",
+          "kind": "edge.superseded",
+          "body": "The revised relation superseded the original relation.",
+          "attributes": {
+            "target_id": "edge_alpha_uses_beta_old",
+            "replacement_id": "edge_alpha_uses_beta_new",
+            "effective_at": "2026-03-01T00:00:00Z"
+          }
+        },
+        {
+          "observation_id": "obs_claim_mode_new",
+          "kind": "claim.asserted",
+          "body": "Alpha adopted modern mode.",
+          "attributes": {
+            "document": {
+              "schema_version": "praxisledger.claim/v1",
+              "claim_id": "claim_alpha_mode_new",
+              "subject_entity_id": "ent_alpha",
+              "predicate": "capability.mode",
+              "object": {"value": "modern"},
+              "valid_from": "2026-03-01T00:00:00Z",
+              "valid_until": null,
+              "confidence": 0.9,
+              "status": "accepted",
+              "derived_at": "2026-03-01T00:00:01Z",
+              "evidence_refs": [
+                {"event_id": "evt_graph_march", "observation_id": "obs_claim_mode_new"}
+              ],
+              "supersedes_claim_ids": ["claim_alpha_mode_old"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "schema_version": "praxisledger.evidence_event/v1",
+      "event_id": "evt_graph_april",
+      "event_type": "graph.lifecycle.recorded",
+      "observed_at": "2026-04-01T00:00:00Z",
+      "recorded_at": "2026-04-01T00:00:01Z",
+      "source": {"system": "praxisledger-fixture", "producer": "repository-owner"},
+      "observations": [
+        {
+          "observation_id": "obs_edge_beta_gamma_retracted",
+          "kind": "edge.retracted",
+          "body": "Beta no longer provided Gamma.",
+          "attributes": {
+            "target_id": "edge_beta_provides_gamma",
+            "effective_at": "2026-04-01T00:00:00Z"
+          }
+        },
+        {
+          "observation_id": "obs_claim_mode_other",
+          "kind": "claim.asserted",
+          "body": "A separate observation asserted hybrid mode.",
+          "attributes": {
+            "document": {
+              "schema_version": "praxisledger.claim/v1",
+              "claim_id": "claim_alpha_mode_other",
+              "subject_entity_id": "ent_alpha",
+              "predicate": "capability.mode",
+              "object": {"value": "hybrid"},
+              "valid_from": "2026-04-01T00:00:00Z",
+              "valid_until": null,
+              "confidence": 0.6,
+              "status": "candidate",
+              "derived_at": "2026-04-01T00:00:01Z",
+              "evidence_refs": [
+                {"event_id": "evt_graph_april", "observation_id": "obs_claim_mode_other"}
+              ],
+              "supersedes_claim_ids": []
+            }
+          }
+        },
+        {
+          "observation_id": "obs_claim_mode_conflict",
+          "kind": "claim.contradicted",
+          "body": "The modern and hybrid mode claims explicitly conflict.",
+          "attributes": {
+            "left_claim_id": "claim_alpha_mode_new",
+            "right_claim_id": "claim_alpha_mode_other",
+            "effective_at": "2026-04-01T00:00:00Z"
+          }
+        }
+      ]
+    }
+  ]
+}

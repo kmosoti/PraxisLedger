@@ -12,6 +12,7 @@ milestone.
 | [ADR-005](ADR-005-rust-interop.md) | Accepted | Rust requires a measured hot path and a stable port |
 | [ADR-006](ADR-006-ingestion-recovery.md) | Accepted | CAS-first ingestion and transactional event recovery |
 | [ADR-007](ADR-007-retrieval-index-and-markdown-projection.md) | Accepted | Bounded FTS5 retrieval and revision-bound Markdown projection |
+| [ADR-008](ADR-008-temporal-graph-projection-and-traversal.md) | Accepted | Explicit temporal graph projection and bounded traversal |
 
 New decisions use the next number. Do not rewrite an accepted record to hide a reversal; add a
 superseding ADR and link both directions.
