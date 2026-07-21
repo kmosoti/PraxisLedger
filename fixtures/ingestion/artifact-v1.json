@@ -1,0 +1,18 @@
+{
+  "schema_version": "praxisledger.artifact/v1",
+  "digest": "sha256:3373229b218ac43dd6e36680fff001a7410543a578be816b9b6fb67a8052c882",
+  "media_type": "text/plain",
+  "original_byte_size": 32,
+  "stored_byte_size": 32,
+  "storage_encoding": "identity",
+  "created_at": "2026-07-21T14:00:00Z",
+  "provenance": {
+    "source_type": "file",
+    "source_uri": "file:fixtures/ingestion/artifact-v1.txt",
+    "producer": "praxisledger-fixture",
+    "ingested_at": "2026-07-21T14:00:01Z"
+  },
+  "metadata": {
+    "purpose": "PL-03 end-to-end ingestion"
+  }
+}

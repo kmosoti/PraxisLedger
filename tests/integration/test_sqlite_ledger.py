@@ -93,7 +93,11 @@ def test_reopen_is_idempotent_and_schema_fingerprint_is_reproducible(tmp_path: P
         versions = connection.execute(
             "SELECT version, name FROM schema_migrations ORDER BY version"
         ).fetchall()
-    assert versions == [(1, "canonical_evidence"), (2, "derived_projections")]
+    assert versions == [
+        (1, "canonical_evidence"),
+        (2, "derived_projections"),
+        (3, "observation_order"),
+    ]
 
 
 def test_checked_in_v1_fixture_upgrades_without_losing_identity(tmp_path: Path) -> None:
@@ -133,7 +137,133 @@ def test_checked_in_v1_fixture_upgrades_without_losing_identity(tmp_path: Path) 
         "obs_migration_fixture",
         "ent_migration_fixture",
     )
-    assert versions == [(1,), (2,)]
+    assert versions == [(1,), (2,), (3,)]
+
+
+def test_v3_migration_backfills_legacy_observation_order_deterministically(
+    tmp_path: Path,
+) -> None:
+    application_directory = tmp_path / "v2-order"
+    application_directory.mkdir()
+    database_path = application_directory / "ledger.sqlite3"
+    connection = sqlite3.connect(database_path, isolation_level=None)
+    try:
+        connection.row_factory = sqlite3.Row
+        _configure_connection(connection, 1_000)
+        _ensure_migration_table(connection)
+        _apply_migrations(connection, _current_migrations()[:2])
+        connection.execute(
+            """
+            INSERT INTO evidence_events(
+                event_id, event_type, observed_at, recorded_at, source_json
+            ) VALUES (?, ?, ?, ?, ?)
+            """,
+            (
+                "evt_legacy_order",
+                "test.event",
+                "2026-07-21T00:00:00Z",
+                "2026-07-21T00:00:01Z",
+                '{"system":"migration-test"}',
+            ),
+        )
+        connection.executemany(
+            """
+            INSERT INTO observations(event_id, observation_id, kind, body)
+            VALUES (?, ?, ?, ?)
+            """,
+            (
+                ("evt_legacy_order", "obs_zeta", "test.value", "Zeta"),
+                ("evt_legacy_order", "obs_alpha", "test.value", "Alpha"),
+            ),
+        )
+    finally:
+        connection.close()
+
+    with Ledger.open(application_directory) as ledger:
+        event = ledger.repository.read_event("evt_legacy_order")
+        assert event is not None
+        assert [item.observation_id for item in event.observations] == [
+            "obs_alpha",
+            "obs_zeta",
+        ]
+
+    with closing(sqlite3.connect(database_path)) as upgraded:
+        rows = upgraded.execute(
+            """
+            SELECT observation_id, ordinal
+            FROM observations
+            WHERE event_id = ?
+            ORDER BY ordinal
+            """,
+            ("evt_legacy_order",),
+        ).fetchall()
+    assert rows == [("obs_alpha", 0), ("obs_zeta", 1)]
+
+
+def test_v3_migration_backfill_is_window_ranked_at_legacy_scale(tmp_path: Path) -> None:
+    database_path = tmp_path / "legacy-scale.sqlite3"
+    connection = sqlite3.connect(database_path, isolation_level=None)
+    progress_calls = 0
+    try:
+        connection.row_factory = sqlite3.Row
+        _configure_connection(connection, 1_000)
+        _ensure_migration_table(connection)
+        _apply_migrations(connection, _current_migrations()[:2])
+        connection.execute(
+            """
+            INSERT INTO evidence_events(
+                event_id, event_type, observed_at, recorded_at, source_json
+            ) VALUES (?, ?, ?, ?, ?)
+            """,
+            (
+                "evt_legacy_scale",
+                "test.event",
+                "2026-07-21T00:00:00Z",
+                "2026-07-21T00:00:01Z",
+                '{"system":"migration-test"}',
+            ),
+        )
+        connection.execute("BEGIN IMMEDIATE")
+        connection.executemany(
+            """
+            INSERT INTO observations(event_id, observation_id, kind, body)
+            VALUES (?, ?, ?, ?)
+            """,
+            (
+                (
+                    "evt_legacy_scale",
+                    f"obs_{index:05d}",
+                    "test.value",
+                    "legacy value",
+                )
+                for index in reversed(range(4_096))
+            ),
+        )
+        connection.execute("COMMIT")
+
+        def stop_quadratic_backfill() -> int:
+            nonlocal progress_calls
+            progress_calls += 1
+            return int(progress_calls > 2_000)
+
+        connection.set_progress_handler(stop_quadratic_backfill, 1_000)
+        _apply_migrations(connection)
+        connection.set_progress_handler(None, 0)
+
+        summary = connection.execute(
+            """
+            SELECT count(*), min(ordinal), max(ordinal), count(DISTINCT ordinal)
+            FROM observations
+            WHERE event_id = ?
+            """,
+            ("evt_legacy_scale",),
+        ).fetchone()
+        assert summary is not None
+        assert tuple(summary) == (4_096, 0, 4_095, 4_096)
+        assert progress_calls <= 2_000
+    finally:
+        connection.set_progress_handler(None, 0)
+        connection.close()
 
 
 def test_failed_migration_rolls_back_schema_and_version(tmp_path: Path) -> None:
@@ -146,21 +276,21 @@ def test_failed_migration_rolls_back_schema_and_version(tmp_path: Path) -> None:
         _configure_connection(connection, 1_000)
         _ensure_migration_table(connection)
         broken = Migration(
-            version=3,
+            version=4,
             name="broken",
             statements=(
                 "CREATE TABLE migration_should_rollback(value TEXT) STRICT",
                 "THIS IS NOT SQL",
             ),
         )
-        with pytest.raises(MigrationError, match=r"migration 3 .* failed"):
+        with pytest.raises(MigrationError, match=r"migration 4 .* failed"):
             _apply_migrations(connection, (*_current_migrations(), broken))
 
         table = connection.execute(
             "SELECT name FROM sqlite_schema WHERE name = 'migration_should_rollback'"
         ).fetchone()
         version = connection.execute(
-            "SELECT version FROM schema_migrations WHERE version = 3"
+            "SELECT version FROM schema_migrations WHERE version = 4"
         ).fetchone()
         assert table is None
         assert version is None
@@ -212,7 +342,11 @@ def test_interrupted_migration_rolls_back_and_recovers_on_reopen(tmp_path: Path)
         ).fetchall()
 
     assert interrupted_table is None
-    assert versions == [(1, "canonical_evidence"), (2, "derived_projections")]
+    assert versions == [
+        (1, "canonical_evidence"),
+        (2, "derived_projections"),
+        (3, "observation_order"),
+    ]
 
 
 def _current_migrations() -> tuple[Migration, ...]:
@@ -454,12 +588,26 @@ def test_rejects_unsafe_paths_and_invalid_busy_timeout(tmp_path: Path) -> None:
     with pytest.raises(NotADirectoryError):
         Ledger.open(not_a_directory)
 
+    blocked_store = tmp_path / "blocked-store"
+    blocked_store.mkdir()
+    artifact_path = blocked_store / "artifacts"
+    artifact_path.write_text("not a directory", encoding="utf-8")
+    with pytest.raises(NotADirectoryError):
+        Ledger.open(blocked_store)
+    artifact_path.unlink()
+    with Ledger.open(blocked_store) as reopened_after_cleanup:
+        assert reopened_after_cleanup.integrity_check() == ("ok",)
+
 
 def test_close_is_idempotent_and_migration_names_are_ordered(tmp_path: Path) -> None:
     repository = SQLiteLedgerRepository.open(tmp_path / "ledger.sqlite3")
     repository.close()
     repository.close()
-    assert migration_names() == ("canonical_evidence", "derived_projections")
+    assert migration_names() == (
+        "canonical_evidence",
+        "derived_projections",
+        "observation_order",
+    )
 
 
 def test_schema_fingerprint_normalizer_preserves_sql_tokens() -> None:

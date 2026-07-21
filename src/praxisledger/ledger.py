@@ -2,10 +2,31 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from types import TracebackType
 from typing import Protocol, Self
+
+from praxisledger.artifacts import (
+    ArtifactCorruptionError,
+    ArtifactNotFoundError,
+    ArtifactStore,
+    ArtifactStoreError,
+    ArtifactTooLargeError,
+    FilesystemArtifactStore,
+)
+from praxisledger.ingestion import (
+    ArtifactRecord,
+    EvidenceEventRecord,
+    IngestionConflictError,
+    IngestionPayloadTooLargeError,
+    IngestionStorageError,
+    IngestReceipt,
+    MissingReferenceError,
+    validate_artifact_input,
+    validate_event_document,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,6 +62,18 @@ class LedgerRepository(Protocol):
     def integrity_check(self) -> tuple[str, ...]:
         """Return deterministic integrity diagnostics."""
 
+    def read_artifact(self, digest: str) -> ArtifactRecord | None:
+        """Return canonical artifact metadata if present."""
+
+    def persist_artifact(self, record: ArtifactRecord) -> tuple[ArtifactRecord, bool]:
+        """Insert or compare canonical artifact metadata transactionally."""
+
+    def read_event(self, event_id: str) -> EvidenceEventRecord | None:
+        """Return a canonical evidence event if present."""
+
+    def persist_event(self, record: EvidenceEventRecord) -> tuple[EvidenceEventRecord, bool]:
+        """Insert or compare one complete canonical event transactionally."""
+
     def close(self) -> None:
         """Close repository resources."""
 
@@ -50,6 +83,7 @@ class Ledger:
     """Embedded SDK handle for one local application directory."""
 
     repository: LedgerRepository
+    artifact_store: ArtifactStore
 
     @classmethod
     def open(cls, application_directory: str | Path, *, busy_timeout_ms: int = 5_000) -> Self:
@@ -66,7 +100,12 @@ class Ledger:
         repository = SQLiteLedgerRepository.open(
             root / "ledger.sqlite3", busy_timeout_ms=busy_timeout_ms
         )
-        return cls(repository=repository)
+        try:
+            artifact_store = FilesystemArtifactStore.open(root / "artifacts")
+        except BaseException:
+            repository.close()
+            raise
+        return cls(repository=repository, artifact_store=artifact_store)
 
     @property
     def database_path(self) -> Path:
@@ -79,6 +118,12 @@ class Ledger:
         """Return the applied storage schema version."""
 
         return self.repository.schema_version
+
+    @property
+    def artifact_root(self) -> Path:
+        """Return the immutable artifact-store root for diagnostics."""
+
+        return self.artifact_store.root
 
     def settings(self) -> LedgerSettings:
         """Return security-sensitive settings read back from SQLite."""
@@ -95,10 +140,71 @@ class Ledger:
 
         return self.repository.integrity_check()
 
-    def close(self) -> None:
-        """Close the underlying repository."""
+    def ingest_artifact(self, document: Mapping[str, object], content: bytes) -> IngestReceipt:
+        """Validate, publish, and transactionally register one immutable artifact."""
 
-        self.repository.close()
+        record = validate_artifact_input(
+            document,
+            content,
+            max_artifact_bytes=self.artifact_store.max_artifact_bytes,
+        )
+        existing = self.repository.read_artifact(record.digest)
+        if existing is not None and existing != record:
+            raise IngestionConflictError(
+                f"artifact digest {record.digest!r} already has different metadata"
+            )
+        try:
+            stored = self.artifact_store.put(content)
+        except ArtifactTooLargeError as error:
+            raise IngestionPayloadTooLargeError(str(error)) from error
+        except (ArtifactCorruptionError, ArtifactStoreError, OSError) as error:
+            raise IngestionStorageError(
+                f"could not publish or verify artifact bytes for {record.digest}"
+            ) from error
+        persisted, metadata_created = self.repository.persist_artifact(record)
+        if stored.created and metadata_created:
+            disposition = "created"
+        elif not stored.created and not metadata_created:
+            disposition = "existing"
+        else:
+            disposition = "recovered"
+        return IngestReceipt(operation="artifact", disposition=disposition, record=persisted)
+
+    def ingest_event(self, document: Mapping[str, object]) -> IngestReceipt:
+        """Validate and atomically append one evidence event and its inline observations."""
+
+        record = validate_event_document(document)
+        for digest in record.artifact_digests:
+            try:
+                self.artifact_store.read(digest)
+            except ArtifactNotFoundError as error:
+                raise MissingReferenceError(
+                    f"event references artifact bytes that are missing: {digest}"
+                ) from error
+            except (ArtifactCorruptionError, ArtifactStoreError, OSError) as error:
+                raise IngestionStorageError(
+                    f"could not verify referenced artifact bytes: {digest}"
+                ) from error
+        persisted, created = self.repository.persist_event(record)
+        return IngestReceipt(
+            operation="evidence_event",
+            disposition="created" if created else "existing",
+            record=persisted,
+        )
+
+    def close(self) -> None:
+        """Close both adapters, attempting each even if the other fails."""
+
+        errors: list[BaseException] = []
+        for resource in (self.artifact_store, self.repository):
+            try:
+                resource.close()
+            except BaseException as error:
+                errors.append(error)
+        if len(errors) == 1:
+            raise errors[0]
+        if errors:
+            raise BaseExceptionGroup("could not close ledger resources", errors)
 
     def __enter__(self) -> Self:
         return self

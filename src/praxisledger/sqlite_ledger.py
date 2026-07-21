@@ -13,11 +13,27 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from types import TracebackType
-from typing import Final, Self
+from typing import Final, Literal, Self, cast
 
+from praxisledger.ingestion import (
+    MAX_ARTIFACT_REFERENCES,
+    MAX_ENTITY_REFERENCES_PER_OBSERVATION,
+    MAX_JSON_DOCUMENT_BYTES,
+    MAX_OBSERVATIONS,
+    MAX_TOTAL_REFERENCES,
+    ArtifactRecord,
+    EvidenceEventRecord,
+    IngestionConflictError,
+    IngestionError,
+    IngestionStorageError,
+    MissingReferenceError,
+    parse_json_document,
+    validate_artifact_document,
+    validate_event_document,
+)
 from praxisledger.ledger import LedgerSettings
 
-CURRENT_SCHEMA_VERSION: Final = 2
+CURRENT_SCHEMA_VERSION: Final = 3
 DEFAULT_BUSY_TIMEOUT_MS: Final = 5_000
 MAX_BUSY_TIMEOUT_MS: Final = 60_000
 _SQLITE_ASCII_LOWER_TRANSLATION: Final = str.maketrans(
@@ -229,6 +245,35 @@ _MIGRATIONS: Final[tuple[Migration, ...]] = (
                 metadata_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(metadata_json)),
                 PRIMARY KEY (projection_kind, projection_id)
             ) STRICT, WITHOUT ROWID
+            """,
+        ),
+    ),
+    Migration(
+        version=3,
+        name="observation_order",
+        statements=(
+            """
+            ALTER TABLE observations
+            ADD COLUMN ordinal INTEGER NOT NULL DEFAULT 0 CHECK (ordinal >= 0)
+            """,
+            """
+            WITH ranked(event_id, observation_id, ordinal) AS MATERIALIZED (
+                SELECT event_id,
+                       observation_id,
+                       row_number() OVER (
+                           PARTITION BY event_id ORDER BY observation_id
+                       ) - 1
+                FROM observations
+            )
+            UPDATE observations AS current
+            SET ordinal = ranked.ordinal
+            FROM ranked
+            WHERE ranked.event_id = current.event_id
+              AND ranked.observation_id = current.observation_id
+            """,
+            """
+            CREATE UNIQUE INDEX observations_event_ordinal
+            ON observations(event_id, ordinal)
             """,
         ),
     ),
@@ -523,6 +568,341 @@ def _validate_installed_schema(
         )
 
 
+def _canonical_json(value: object) -> str:
+    return json.dumps(
+        value, allow_nan=False, ensure_ascii=False, separators=(",", ":"), sort_keys=True
+    )
+
+
+def _stored_utf8(value: object, path: str) -> str:
+    if not isinstance(value, bytes):
+        raise IngestionStorageError(f"stored {path} is not bounded byte text")
+    if len(value) > MAX_JSON_DOCUMENT_BYTES:
+        raise IngestionStorageError(f"stored {path} exceeds {MAX_JSON_DOCUMENT_BYTES} UTF-8 bytes")
+    try:
+        return value.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise IngestionStorageError(f"stored {path} is not valid UTF-8") from error
+
+
+def _stored_json_object(value: object, path: str) -> dict[str, object]:
+    if not isinstance(value, bytes):
+        raise IngestionStorageError(f"stored {path} is not bounded JSON bytes")
+    try:
+        return cast(
+            dict[str, object],
+            parse_json_document(value, source=f"stored {path}"),
+        )
+    except IngestionError as error:
+        raise IngestionStorageError(
+            f"stored {path} is not canonical bounded JSON: {error}"
+        ) from error
+
+
+def _sum_stored_lengths(rows: Iterable[sqlite3.Row], path: str, *, initial: int = 0) -> int:
+    total = initial
+    for row in rows:
+        for value in row:
+            if type(value) is not int or value < 0:
+                raise IngestionStorageError(f"stored {path} has an invalid byte length")
+            total += value
+            if total > MAX_JSON_DOCUMENT_BYTES:
+                raise IngestionStorageError(
+                    f"stored {path} exceeds {MAX_JSON_DOCUMENT_BYTES} aggregate bytes"
+                )
+    return total
+
+
+def _select_artifact(connection: sqlite3.Connection, digest: str) -> ArtifactRecord | None:
+    size_row = connection.execute(
+        """
+        SELECT length(CAST(digest AS BLOB)),
+               length(CAST(media_type AS BLOB)),
+               length(CAST(storage_encoding AS BLOB)),
+               length(CAST(created_at AS BLOB)),
+               length(CAST(provenance_json AS BLOB)),
+               length(CAST(metadata_json AS BLOB))
+        FROM artifacts
+        WHERE digest = ?
+        """,
+        (digest,),
+    ).fetchone()
+    if size_row is None:
+        return None
+    _sum_stored_lengths((size_row,), f"artifact {digest}")
+
+    row = connection.execute(
+        """
+        SELECT CAST(digest AS BLOB) AS digest,
+               CAST(media_type AS BLOB) AS media_type,
+               original_byte_size,
+               stored_byte_size,
+               CAST(storage_encoding AS BLOB) AS storage_encoding,
+               CAST(created_at AS BLOB) AS created_at,
+               CAST(provenance_json AS BLOB) AS provenance_json,
+               CAST(metadata_json AS BLOB) AS metadata_json
+        FROM artifacts
+        WHERE digest = ?
+        """,
+        (digest,),
+    ).fetchone()
+    if row is None:
+        return None
+    document: dict[str, object] = {
+        "schema_version": "praxisledger.artifact/v1",
+        "digest": _stored_utf8(row["digest"], "artifact digest"),
+        "media_type": _stored_utf8(row["media_type"], "artifact media type"),
+        "original_byte_size": int(row["original_byte_size"]),
+        "stored_byte_size": int(row["stored_byte_size"]),
+        "storage_encoding": _stored_utf8(row["storage_encoding"], "artifact encoding"),
+        "created_at": _stored_utf8(row["created_at"], "artifact created_at"),
+        "provenance": _stored_json_object(row["provenance_json"], "artifact provenance"),
+        "metadata": _stored_json_object(row["metadata_json"], "artifact metadata"),
+    }
+    try:
+        return validate_artifact_document(document)
+    except IngestionError as error:
+        raise IngestionStorageError(f"stored artifact {digest} is not canonical v1") from error
+
+
+def _select_event(connection: sqlite3.Connection, event_id: str) -> EvidenceEventRecord | None:
+    exists = connection.execute(
+        "SELECT 1 FROM evidence_events WHERE event_id = ?", (event_id,)
+    ).fetchone()
+    if exists is None:
+        return None
+
+    artifact_probe = connection.execute(
+        """
+        SELECT 1
+        FROM event_artifacts
+        WHERE event_id = ?
+        LIMIT ?
+        """,
+        (event_id, MAX_ARTIFACT_REFERENCES + 1),
+    ).fetchall()
+    artifact_count = len(artifact_probe)
+    if artifact_count > MAX_ARTIFACT_REFERENCES:
+        raise IngestionStorageError(
+            f"stored event {event_id} has more than {MAX_ARTIFACT_REFERENCES} artifact references"
+        )
+    observation_probe = connection.execute(
+        """
+        SELECT 1
+        FROM observations
+        WHERE event_id = ?
+        LIMIT ?
+        """,
+        (event_id, MAX_OBSERVATIONS + 1),
+    ).fetchall()
+    observation_count = len(observation_probe)
+    if observation_count > MAX_OBSERVATIONS:
+        raise IngestionStorageError(
+            f"stored event {event_id} has more than {MAX_OBSERVATIONS} observations"
+        )
+    entity_limit = MAX_TOTAL_REFERENCES - artifact_count
+    entity_probe = connection.execute(
+        """
+        SELECT 1
+        FROM observation_entities
+        WHERE event_id = ?
+        LIMIT ?
+        """,
+        (event_id, entity_limit + 1),
+    ).fetchall()
+    entity_count = len(entity_probe)
+    if entity_count > entity_limit:
+        raise IngestionStorageError(
+            f"stored event {event_id} has more than {MAX_TOTAL_REFERENCES} total references"
+        )
+    oversized_entity_group = connection.execute(
+        """
+        SELECT observation_id
+        FROM observation_entities
+        WHERE event_id = ?
+        GROUP BY observation_id
+        HAVING count(*) > ?
+        LIMIT 1
+        """,
+        (event_id, MAX_ENTITY_REFERENCES_PER_OBSERVATION),
+    ).fetchone()
+    if oversized_entity_group is not None:
+        raise IngestionStorageError(
+            f"stored event {event_id} has an observation with more than "
+            f"{MAX_ENTITY_REFERENCES_PER_OBSERVATION} entity references"
+        )
+
+    event_size_row = connection.execute(
+        """
+        SELECT length(CAST(event_id AS BLOB)),
+               length(CAST(event_type AS BLOB)),
+               length(CAST(observed_at AS BLOB)),
+               length(CAST(recorded_at AS BLOB)),
+               length(CAST(source_json AS BLOB)),
+               length(CAST(metadata_json AS BLOB))
+        FROM evidence_events
+        WHERE event_id = ?
+        """,
+        (event_id,),
+    ).fetchone()
+    if event_size_row is None:
+        return None
+    raw_bytes = _sum_stored_lengths((event_size_row,), f"event {event_id}")
+    artifact_size_rows = connection.execute(
+        """
+        SELECT length(CAST(digest AS BLOB))
+        FROM event_artifacts
+        WHERE event_id = ?
+        ORDER BY ordinal
+        LIMIT ?
+        """,
+        (event_id, MAX_ARTIFACT_REFERENCES + 1),
+    ).fetchall()
+    observation_size_rows = connection.execute(
+        """
+        SELECT length(CAST(observation_id AS BLOB)),
+               length(CAST(kind AS BLOB)),
+               length(CAST(body AS BLOB)),
+               length(CAST(attributes_json AS BLOB))
+        FROM observations
+        WHERE event_id = ?
+        ORDER BY ordinal
+        LIMIT ?
+        """,
+        (event_id, MAX_OBSERVATIONS + 1),
+    ).fetchall()
+    entity_size_rows = connection.execute(
+        """
+        SELECT length(CAST(observation_id AS BLOB)),
+               length(CAST(entity_id AS BLOB))
+        FROM observation_entities
+        WHERE event_id = ?
+        ORDER BY observation_id, ordinal
+        LIMIT ?
+        """,
+        (event_id, entity_limit + 1),
+    ).fetchall()
+    raw_bytes = _sum_stored_lengths(artifact_size_rows, f"event {event_id}", initial=raw_bytes)
+    raw_bytes = _sum_stored_lengths(observation_size_rows, f"event {event_id}", initial=raw_bytes)
+    _sum_stored_lengths(entity_size_rows, f"event {event_id}", initial=raw_bytes)
+
+    row = connection.execute(
+        """
+        SELECT CAST(event_id AS BLOB) AS event_id,
+               CAST(event_type AS BLOB) AS event_type,
+               CAST(observed_at AS BLOB) AS observed_at,
+               CAST(recorded_at AS BLOB) AS recorded_at,
+               CAST(source_json AS BLOB) AS source_json,
+               CAST(metadata_json AS BLOB) AS metadata_json
+        FROM evidence_events
+        WHERE event_id = ?
+        """,
+        (event_id,),
+    ).fetchone()
+    if row is None:
+        return None
+
+    artifact_rows = connection.execute(
+        """
+        SELECT CAST(digest AS BLOB) AS digest
+        FROM event_artifacts
+        WHERE event_id = ?
+        ORDER BY ordinal
+        LIMIT ?
+        """,
+        (event_id, MAX_ARTIFACT_REFERENCES + 1),
+    ).fetchall()
+    observation_rows = connection.execute(
+        """
+        SELECT CAST(observation_id AS BLOB) AS observation_id,
+               CAST(kind AS BLOB) AS kind,
+               CAST(body AS BLOB) AS body,
+               CAST(attributes_json AS BLOB) AS attributes_json
+        FROM observations
+        WHERE event_id = ?
+        ORDER BY ordinal
+        LIMIT ?
+        """,
+        (event_id, MAX_OBSERVATIONS + 1),
+    ).fetchall()
+    entity_rows = connection.execute(
+        """
+        SELECT CAST(observation_id AS BLOB) AS observation_id,
+               CAST(entity_id AS BLOB) AS entity_id
+        FROM observation_entities
+        WHERE event_id = ?
+        ORDER BY observation_id, ordinal
+        LIMIT ?
+        """,
+        (event_id, entity_limit + 1),
+    ).fetchall()
+    if len(artifact_rows) > MAX_ARTIFACT_REFERENCES:
+        raise IngestionStorageError(f"stored event {event_id} artifact references changed")
+    if len(observation_rows) > MAX_OBSERVATIONS:
+        raise IngestionStorageError(f"stored event {event_id} observations changed")
+    if len(entity_rows) > entity_limit:
+        raise IngestionStorageError(f"stored event {event_id} entity references changed")
+    entities_by_observation: dict[str, list[str]] = {}
+    for entity_row in entity_rows:
+        entity_observation_id = _stored_utf8(entity_row["observation_id"], "entity observation ID")
+        entities_by_observation.setdefault(entity_observation_id, []).append(
+            _stored_utf8(entity_row["entity_id"], "entity ID")
+        )
+
+    observations: list[object] = []
+    for observation_row in observation_rows:
+        observation_id = _stored_utf8(observation_row["observation_id"], "observation ID")
+        observations.append(
+            {
+                "observation_id": observation_id,
+                "kind": _stored_utf8(observation_row["kind"], "observation kind"),
+                "body": _stored_utf8(observation_row["body"], "observation body"),
+                "entity_ids": entities_by_observation.get(observation_id, []),
+                "attributes": _stored_json_object(
+                    observation_row["attributes_json"], "observation attributes"
+                ),
+            }
+        )
+
+    document: dict[str, object] = {
+        "schema_version": "praxisledger.evidence_event/v1",
+        "event_id": _stored_utf8(row["event_id"], "event ID"),
+        "event_type": _stored_utf8(row["event_type"], "event type"),
+        "observed_at": _stored_utf8(row["observed_at"], "event observed_at"),
+        "recorded_at": _stored_utf8(row["recorded_at"], "event recorded_at"),
+        "source": _stored_json_object(row["source_json"], "event source"),
+        "artifact_digests": [
+            _stored_utf8(artifact_row["digest"], "event artifact digest")
+            for artifact_row in artifact_rows
+        ],
+        "observations": observations,
+        "metadata": _stored_json_object(row["metadata_json"], "event metadata"),
+    }
+    try:
+        return validate_event_document(document)
+    except IngestionError as error:
+        raise IngestionStorageError(f"stored event {event_id} is not canonical v1") from error
+
+
+def _missing_ids(
+    connection: sqlite3.Connection,
+    table: Literal["artifacts", "entities"],
+    column: Literal["digest", "entity_id"],
+    values: Sequence[str],
+) -> tuple[str, ...]:
+    if not values:
+        return ()
+    found: set[str] = set()
+    for start in range(0, len(values), 500):
+        chunk = tuple(values[start : start + 500])
+        placeholders = ",".join("?" for _ in chunk)
+        rows = connection.execute(
+            f"SELECT {column} FROM {table} WHERE {column} IN ({placeholders})", chunk
+        ).fetchall()
+        found.update(str(row[0]) for row in rows)
+    return tuple(sorted(set(values) - found))
+
+
 class SQLiteLedgerRepository:
     """SQLite implementation of the typed ledger repository port."""
 
@@ -603,6 +983,213 @@ class SQLiteLedgerRepository:
             sorted(f"foreign_key:{row[0]}:{row[1]}:{row[2]}:{row[3]}" for row in foreign_keys)
         )
         return tuple(diagnostics)
+
+    def read_artifact(self, digest: str) -> ArtifactRecord | None:
+        """Return canonical artifact metadata without reading raw bytes."""
+
+        with self._write_lock:
+            self._require_open()
+            transaction_started = False
+            try:
+                if not self._connection.in_transaction:
+                    self._connection.execute("BEGIN")
+                    transaction_started = True
+                result = _select_artifact(self._connection, digest)
+                if transaction_started:
+                    self._connection.execute("COMMIT")
+                    transaction_started = False
+                return result
+            except BaseException:
+                if transaction_started:
+                    self._connection.execute("ROLLBACK")
+                raise
+
+    def persist_artifact(self, record: ArtifactRecord) -> tuple[ArtifactRecord, bool]:
+        """Insert artifact metadata or return an exactly identical existing record."""
+
+        if not isinstance(record, ArtifactRecord):
+            raise TypeError("record must be an ArtifactRecord")
+        with self._write_lock:
+            self._require_open()
+            transaction_started = False
+            try:
+                self._connection.execute("BEGIN IMMEDIATE")
+                transaction_started = True
+                existing = _select_artifact(self._connection, record.digest)
+                if existing is not None:
+                    if existing != record:
+                        raise IngestionConflictError(
+                            f"artifact digest {record.digest!r} already has different metadata"
+                        )
+                    self._connection.execute("COMMIT")
+                    transaction_started = False
+                    return existing, False
+                self._connection.execute(
+                    """
+                    INSERT INTO artifacts(
+                        digest, media_type, original_byte_size, stored_byte_size,
+                        storage_encoding, created_at, provenance_json, metadata_json
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        record.digest,
+                        record.media_type,
+                        record.original_byte_size,
+                        record.stored_byte_size,
+                        record.storage_encoding,
+                        record.created_at,
+                        _canonical_json(record.provenance.as_dict()),
+                        record.metadata_json,
+                    ),
+                )
+                self._connection.execute("COMMIT")
+                transaction_started = False
+                return record, True
+            except BaseException as error:
+                if transaction_started:
+                    self._connection.execute("ROLLBACK")
+                if not isinstance(error, Exception):
+                    raise
+                if isinstance(error, IngestionError):
+                    raise
+                raise IngestionStorageError(
+                    f"could not persist artifact metadata for {record.digest}"
+                ) from error
+
+    def read_event(self, event_id: str) -> EvidenceEventRecord | None:
+        """Return one canonical event reconstructed in its persisted array order."""
+
+        with self._write_lock:
+            self._require_open()
+            transaction_started = False
+            try:
+                if not self._connection.in_transaction:
+                    self._connection.execute("BEGIN")
+                    transaction_started = True
+                result = _select_event(self._connection, event_id)
+                if transaction_started:
+                    self._connection.execute("COMMIT")
+                    transaction_started = False
+                return result
+            except BaseException:
+                if transaction_started:
+                    self._connection.execute("ROLLBACK")
+                raise
+
+    def persist_event(self, record: EvidenceEventRecord) -> tuple[EvidenceEventRecord, bool]:
+        """Atomically append one event and all inline relationships."""
+
+        if not isinstance(record, EvidenceEventRecord):
+            raise TypeError("record must be an EvidenceEventRecord")
+        with self._write_lock:
+            self._require_open()
+            transaction_started = False
+            try:
+                self._connection.execute("BEGIN IMMEDIATE")
+                transaction_started = True
+                existing = _select_event(self._connection, record.event_id)
+                if existing is not None and existing != record:
+                    raise IngestionConflictError(
+                        f"event ID {record.event_id!r} already has different content"
+                    )
+
+                missing_artifacts = _missing_ids(
+                    self._connection, "artifacts", "digest", record.artifact_digests
+                )
+                entity_ids = tuple(
+                    sorted(
+                        {
+                            entity_id
+                            for observation in record.observations
+                            for entity_id in observation.entity_ids
+                        }
+                    )
+                )
+                missing_entities = _missing_ids(
+                    self._connection, "entities", "entity_id", entity_ids
+                )
+                if missing_artifacts or missing_entities:
+                    raise MissingReferenceError(
+                        "event references are missing; "
+                        f"artifacts={list(missing_artifacts)!r}, "
+                        f"entities={list(missing_entities)!r}"
+                    )
+                for digest in record.artifact_digests:
+                    if _select_artifact(self._connection, digest) is None:
+                        raise MissingReferenceError(
+                            f"event artifact reference disappeared during transaction: {digest}"
+                        )
+
+                if existing is not None:
+                    self._connection.execute("COMMIT")
+                    transaction_started = False
+                    return existing, False
+
+                self._connection.execute(
+                    """
+                    INSERT INTO evidence_events(
+                        event_id, event_type, observed_at, recorded_at, source_json, metadata_json
+                    ) VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        record.event_id,
+                        record.event_type,
+                        record.observed_at,
+                        record.recorded_at,
+                        _canonical_json(record.source.as_dict()),
+                        record.metadata_json,
+                    ),
+                )
+                self._connection.executemany(
+                    """
+                    INSERT INTO event_artifacts(event_id, digest, ordinal)
+                    VALUES (?, ?, ?)
+                    """,
+                    (
+                        (record.event_id, digest, ordinal)
+                        for ordinal, digest in enumerate(record.artifact_digests)
+                    ),
+                )
+                for ordinal, observation in enumerate(record.observations):
+                    self._connection.execute(
+                        """
+                        INSERT INTO observations(
+                            event_id, observation_id, kind, body, attributes_json, ordinal
+                        ) VALUES (?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            record.event_id,
+                            observation.observation_id,
+                            observation.kind,
+                            observation.body,
+                            observation.attributes_json,
+                            ordinal,
+                        ),
+                    )
+                    self._connection.executemany(
+                        """
+                        INSERT INTO observation_entities(
+                            event_id, observation_id, entity_id, ordinal
+                        ) VALUES (?, ?, ?, ?)
+                        """,
+                        (
+                            (record.event_id, observation.observation_id, entity_id, entity_ordinal)
+                            for entity_ordinal, entity_id in enumerate(observation.entity_ids)
+                        ),
+                    )
+                self._connection.execute("COMMIT")
+                transaction_started = False
+                return record, True
+            except BaseException as error:
+                if transaction_started:
+                    self._connection.execute("ROLLBACK")
+                if not isinstance(error, Exception):
+                    raise
+                if isinstance(error, IngestionError):
+                    raise
+                raise IngestionStorageError(
+                    f"could not persist evidence event {record.event_id}"
+                ) from error
 
     def table_names(self) -> tuple[str, ...]:
         """Return deterministic application table names for diagnostics and tests."""

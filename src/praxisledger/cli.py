@@ -4,16 +4,40 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import stat
+import sys
 from collections.abc import Callable, Sequence
-from typing import Any, cast
+from pathlib import Path
+from typing import Any, TextIO, cast
 
 from praxisledger._version import VERSION
+from praxisledger.artifacts import DEFAULT_MAX_ARTIFACT_BYTES
 from praxisledger.contracts import SCHEMA_NAMES, load_schema, schema_summaries
+from praxisledger.ingestion import (
+    MAX_JSON_DOCUMENT_BYTES,
+    IngestionError,
+    IngestionInputError,
+    IngestionPayloadTooLargeError,
+    IngestionStorageError,
+    IngestOperation,
+    IngestReceipt,
+    ingestion_failure_document,
+    parse_json_document,
+    validate_artifact_input,
+    validate_event_document,
+)
+from praxisledger.ledger import Ledger
 from praxisledger.status import project_status
 
 
-def _emit_json(value: Any) -> None:
-    print(json.dumps(value, separators=(",", ":"), sort_keys=True))
+def _emit_json(value: Any, *, stream: TextIO | None = None) -> None:
+    print(
+        json.dumps(
+            value, allow_nan=False, ensure_ascii=False, separators=(",", ":"), sort_keys=True
+        ),
+        file=stream,
+    )
 
 
 def _status(args: argparse.Namespace) -> int:
@@ -47,12 +71,107 @@ def _schemas_show(args: argparse.Namespace) -> int:
     return 0
 
 
+def _read_bounded(path_value: str, maximum: int, label: str) -> bytes:
+    path = Path(path_value)
+    descriptor: int | None = None
+    try:
+        descriptor = os.open(
+            path,
+            os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_CLOEXEC", 0),
+        )
+        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+            raise IngestionInputError(f"{label} path is not a regular file: {path}")
+        chunks: list[bytes] = []
+        remaining = maximum + 1
+        while remaining:
+            chunk = os.read(descriptor, min(64 * 1024, remaining))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            remaining -= len(chunk)
+    except OSError as error:
+        raise IngestionInputError(f"cannot read {label} file {path}") from error
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
+    value = b"".join(chunks)
+    if len(value) > maximum:
+        raise IngestionPayloadTooLargeError(
+            f"{label} file exceeds the {maximum}-byte input limit: {path}"
+        )
+    return value
+
+
+def _emit_ingest_success(receipt: IngestReceipt, output_format: str) -> int:
+    if output_format == "json":
+        _emit_json(receipt.as_dict())
+    else:
+        print(
+            f"{receipt.operation} {receipt.disposition} {receipt.record_id} "
+            f"{receipt.record_fingerprint}"
+        )
+    return 0
+
+
+def _emit_ingest_failure(
+    operation: IngestOperation, error: IngestionError, output_format: str
+) -> int:
+    if output_format == "json":
+        _emit_json(ingestion_failure_document(operation, error), stream=sys.stderr)
+    else:
+        print(f"{error.code}: {error}", file=sys.stderr)
+    return error.exit_code
+
+
+def _ingest_artifact(args: argparse.Namespace) -> int:
+    operation: IngestOperation = "artifact"
+    try:
+        document_bytes = _read_bounded(args.document, MAX_JSON_DOCUMENT_BYTES, "artifact document")
+        document = parse_json_document(document_bytes, source="artifact document")
+        content = _read_bounded(args.content, DEFAULT_MAX_ARTIFACT_BYTES, "artifact content")
+        validate_artifact_input(document, content)
+        with Ledger.open(args.application_directory) as ledger:
+            receipt = ledger.ingest_artifact(document, content)
+    except IngestionError as error:
+        return _emit_ingest_failure(operation, error, args.output_format)
+    except (OSError, RuntimeError, ValueError) as error:
+        failure = IngestionStorageError(f"could not open or use the local ledger: {error}")
+        return _emit_ingest_failure(operation, failure, args.output_format)
+    return _emit_ingest_success(receipt, args.output_format)
+
+
+def _ingest_event(args: argparse.Namespace) -> int:
+    operation: IngestOperation = "evidence_event"
+    try:
+        document_bytes = _read_bounded(args.document, MAX_JSON_DOCUMENT_BYTES, "event document")
+        document = parse_json_document(document_bytes, source="event document")
+        validate_event_document(document)
+        with Ledger.open(args.application_directory) as ledger:
+            receipt = ledger.ingest_event(document)
+    except IngestionError as error:
+        return _emit_ingest_failure(operation, error, args.output_format)
+    except (OSError, RuntimeError, ValueError) as error:
+        failure = IngestionStorageError(f"could not open or use the local ledger: {error}")
+        return _emit_ingest_failure(operation, failure, args.output_format)
+    return _emit_ingest_success(receipt, args.output_format)
+
+
+def _add_ingest_output_format(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--format",
+        dest="output_format",
+        choices=("json", "text"),
+        default="json",
+        help="Output format (default: json).",
+    )
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Create the CLI parser without side effects."""
 
     parser = argparse.ArgumentParser(
         prog="praxisledger",
-        description="Inspect the PraxisLedger Bootstrap contracts.",
+        description="Use the local PraxisLedger SDK and inspect its Bootstrap contracts.",
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {VERSION}")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -83,6 +202,26 @@ def build_parser() -> argparse.ArgumentParser:
     show_command = schema_commands.add_parser("show", help="Print one bundled schema.")
     show_command.add_argument("name", choices=SCHEMA_NAMES)
     show_command.set_defaults(handler=_schemas_show)
+
+    ingest = commands.add_parser("ingest", help="Ingest canonical artifacts and evidence events.")
+    ingest_commands = ingest.add_subparsers(dest="ingest_command", required=True)
+
+    artifact = ingest_commands.add_parser("artifact", help="Ingest artifact bytes and metadata.")
+    artifact.add_argument(
+        "--application-directory", required=True, help="Local ledger application directory."
+    )
+    artifact.add_argument("--document", required=True, help="Artifact-v1 JSON document path.")
+    artifact.add_argument("--content", required=True, help="Original artifact byte path.")
+    _add_ingest_output_format(artifact)
+    artifact.set_defaults(handler=_ingest_artifact)
+
+    event = ingest_commands.add_parser("event", help="Ingest one evidence-event document.")
+    event.add_argument(
+        "--application-directory", required=True, help="Local ledger application directory."
+    )
+    event.add_argument("--document", required=True, help="Evidence-event-v1 JSON document path.")
+    _add_ingest_output_format(event)
+    event.set_defaults(handler=_ingest_event)
 
     return parser
 

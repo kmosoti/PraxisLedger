@@ -1,4 +1,7 @@
 from pathlib import Path
+from typing import cast
+
+import pytest
 
 import praxisledger
 
@@ -15,7 +18,10 @@ def test_embedded_sdk_exports_only_implemented_boundaries(tmp_path: Path) -> Non
         "ArtifactAuditFinding",
         "ArtifactAuditLimitError",
         "ArtifactCorruptionError",
+        "ArtifactDigestMismatchError",
         "ArtifactNotFoundError",
+        "ArtifactProvenance",
+        "ArtifactRecord",
         "ArtifactStore",
         "ArtifactStoreError",
         "ArtifactTooLargeError",
@@ -33,15 +39,27 @@ def test_embedded_sdk_exports_only_implemented_boundaries(tmp_path: Path) -> Non
         "EvaluationReport",
         "EvaluationRun",
         "EvaluationTask",
+        "EvidenceEventRecord",
+        "EventSource",
         "FilesystemArtifactStore",
+        "IngestReceipt",
+        "IngestionConflictError",
+        "IngestionError",
+        "IngestionPayloadTooLargeError",
+        "IngestionStorageError",
+        "IngestionValidationError",
         "InvalidArtifactDigestError",
         "Ledger",
         "LedgerRepository",
         "LedgerSettings",
         "MeasuredCaseResult",
+        "MissingReferenceError",
+        "ObservationRecord",
         "ReportProvenance",
         "StoredArtifact",
         "UnsafeArtifactPathError",
+        "UnsupportedSchemaVersionError",
+        "UnsupportedStorageEncodingError",
         "__version__",
         "build_evaluation_report",
         "digest_bytes",
@@ -57,8 +75,11 @@ def test_embedded_sdk_exports_only_implemented_boundaries(tmp_path: Path) -> Non
     assert not hasattr(praxisledger, "ingest")
 
     with praxisledger.Ledger.open(tmp_path / "ledger") as ledger:
-        assert ledger.schema_version == 2
+        assert ledger.schema_version == 3
         assert ledger.integrity_check() == ("ok",)
+        assert ledger.artifact_root.name == "artifacts"
+        assert callable(ledger.ingest_artifact)
+        assert callable(ledger.ingest_event)
 
     with praxisledger.FilesystemArtifactStore.open(tmp_path / "artifacts") as store:
         assert _round_trip_artifact(store, b"public artifact") == b"public artifact"
@@ -76,3 +97,46 @@ def test_bootstrap_status_remains_truthful_after_storage_foundation() -> None:
     assert "artifact-ingestion" in status["planned"]
     assert "lexical-retrieval" in status["planned"]
     assert "temporal-graph" in status["planned"]
+
+
+def test_ledger_close_attempts_both_resources_and_preserves_failures() -> None:
+    calls: list[str] = []
+
+    class CloseResource:
+        def __init__(self, name: str, error: BaseException | None) -> None:
+            self.name = name
+            self.error = error
+
+        def close(self) -> None:
+            calls.append(self.name)
+            if self.error is not None:
+                raise self.error
+
+    one_error = RuntimeError("store close failed")
+    ledger = praxisledger.Ledger(
+        repository=cast(praxisledger.LedgerRepository, CloseResource("repository", None)),
+        artifact_store=cast(praxisledger.ArtifactStore, CloseResource("artifact", one_error)),
+    )
+    with pytest.raises(RuntimeError, match="store close failed") as raised:
+        ledger.close()
+    assert raised.value is one_error
+    assert calls == ["artifact", "repository"]
+
+    calls.clear()
+    ledger = praxisledger.Ledger(
+        repository=cast(
+            praxisledger.LedgerRepository,
+            CloseResource("repository", RuntimeError("repository close failed")),
+        ),
+        artifact_store=cast(
+            praxisledger.ArtifactStore,
+            CloseResource("artifact", RuntimeError("artifact close failed")),
+        ),
+    )
+    with pytest.raises(BaseExceptionGroup) as grouped:
+        ledger.close()
+    assert [str(error) for error in grouped.value.exceptions] == [
+        "artifact close failed",
+        "repository close failed",
+    ]
+    assert calls == ["artifact", "repository"]

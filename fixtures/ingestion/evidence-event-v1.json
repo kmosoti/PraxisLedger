@@ -1,0 +1,36 @@
+{
+  "schema_version": "praxisledger.evidence_event/v1",
+  "event_id": "evt_ingestion_fixture",
+  "event_type": "document.ingested",
+  "observed_at": "2026-07-21T14:00:00-05:00",
+  "recorded_at": "2026-07-21T19:00:02Z",
+  "source": {
+    "system": "praxisledger-fixtures",
+    "producer": "pl-03",
+    "source_event_id": "artifact-v1"
+  },
+  "artifact_digests": [
+    "sha256:3373229b218ac43dd6e36680fff001a7410543a578be816b9b6fb67a8052c882"
+  ],
+  "observations": [
+    {
+      "observation_id": "obs_second_lexically",
+      "kind": "document.content",
+      "body": "The fixture preserves caller observation order.",
+      "attributes": {
+        "ordinal": 0
+      }
+    },
+    {
+      "observation_id": "obs_first_lexically",
+      "kind": "ingestion.result",
+      "body": "The matching artifact is durably linked.",
+      "attributes": {
+        "ordinal": 1
+      }
+    }
+  ],
+  "metadata": {
+    "purpose": "PL-03 end-to-end ingestion"
+  }
+}
