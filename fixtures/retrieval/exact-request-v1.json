@@ -1,0 +1,13 @@
+{
+  "schema_version": "praxisledger.retrieval_request/v1",
+  "request_id": "ret_ingestion_event",
+  "exact": [
+    {"kind": "event", "id": "evt_ingestion_fixture"},
+    {
+      "kind": "observation",
+      "event_id": "evt_ingestion_fixture",
+      "id": "obs_second_lexically"
+    }
+  ],
+  "limit": 10
+}

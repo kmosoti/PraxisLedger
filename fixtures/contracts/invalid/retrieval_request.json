@@ -1,0 +1,11 @@
+{
+  "schema_version": "praxisledger.retrieval_request/v1",
+  "request_id": "ret_missing_composite_identity",
+  "exact": [
+    {
+      "kind": "observation",
+      "id": "obs_second_lexically"
+    }
+  ],
+  "limit": 10
+}

@@ -8,6 +8,7 @@ from jsonschema.protocols import Validator
 from referencing import Registry, Resource
 
 from praxisledger.contracts import SCHEMA_DRAFT, SCHEMA_NAMES, load_schema
+from praxisledger.ledger import Ledger
 
 REPO_ROOT = Path(__file__).parents[2]
 VALID_FIXTURES = tuple(sorted((REPO_ROOT / "fixtures/contracts/valid").glob("*.json")))
@@ -76,3 +77,59 @@ def test_ingest_result_accepts_errors_and_binds_success_records_to_operations() 
     mismatched = _load_json(REPO_ROOT / "fixtures/contracts/valid/ingest_result.json")
     mismatched["operation"] = "evidence_event"
     assert list(validator.iter_errors(mismatched))
+
+
+def test_retrieval_request_requires_composite_observation_identity_and_work() -> None:
+    validator = _validator("retrieval_request")
+    valid = _load_json(REPO_ROOT / "fixtures/contracts/valid/retrieval_request.json")
+    assert list(validator.iter_errors(valid)) == []
+
+    missing_event = _load_json(REPO_ROOT / "fixtures/contracts/valid/retrieval_request.json")
+    del missing_event["exact"][0]["event_id"]
+    assert list(validator.iter_errors(missing_event))
+
+    no_work = {
+        "schema_version": "praxisledger.retrieval_request/v1",
+        "request_id": "ret_no_work",
+        "exact": [],
+        "limit": 10,
+    }
+    assert list(validator.iter_errors(no_work))
+
+
+@pytest.mark.parametrize(
+    "name",
+    ("retrieval_result", "index_result", "projection_result"),
+)
+def test_new_result_contracts_separate_success_from_failure(name: str) -> None:
+    validator = _validator(name)
+    success = _load_json(REPO_ROOT / f"fixtures/contracts/valid/{name}.json")
+    assert list(validator.iter_errors(success)) == []
+
+    invalid_mixed = dict(success)
+    invalid_mixed["error"] = {"code": "storage_failure", "message": "failed"}
+    assert list(validator.iter_errors(invalid_mixed))
+
+
+def test_runtime_retrieval_index_and_projection_results_satisfy_contracts(
+    tmp_path: Path,
+) -> None:
+    ingestion = REPO_ROOT / "fixtures/ingestion"
+    retrieval = REPO_ROOT / "fixtures/retrieval"
+    artifact = _load_json(ingestion / "artifact-v1.json")
+    event = _load_json(ingestion / "evidence-event-v1.json")
+    request = _load_json(retrieval / "lexical-request-v1.json")
+
+    with Ledger.open(tmp_path / "ledger") as ledger:
+        ledger.ingest_artifact(artifact, (ingestion / "artifact-v1.txt").read_bytes())
+        ledger.ingest_event(event)
+        index_result = ledger.rebuild_index()
+        retrieval_result = ledger.retrieve(request)
+        projection_result = ledger.project_markdown(
+            index_result.ledger_revision, tmp_path / "evidence.md"
+        )
+
+    assert list(_validator("retrieval_request").iter_errors(request)) == []
+    assert list(_validator("index_result").iter_errors(index_result.as_dict())) == []
+    assert list(_validator("retrieval_result").iter_errors(retrieval_result.as_dict())) == []
+    assert list(_validator("projection_result").iter_errors(projection_result.as_dict())) == []

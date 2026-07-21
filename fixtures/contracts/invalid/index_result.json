@@ -1,0 +1,8 @@
+{
+  "schema_version": "praxisledger.index_result/v1",
+  "ok": true,
+  "operation": "rebuild",
+  "ledger_revision": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+  "entry_count": 10001,
+  "index_fingerprint": "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+}

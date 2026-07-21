@@ -16,17 +16,27 @@ def test_project_status_is_truthful_and_returns_fresh_lists() -> None:
         "schema_version": "praxisledger.project-status/v1",
         "project": "PraxisLedger",
         "version": "0.1.0.dev0",
-        "milestone": "bootstrap",
-        "implemented": ["contract-inspection", "versioned-contracts"],
-        "planned": [
-            "artifact-ingestion",
+        "milestone": "mvp",
+        "implemented": [
+            "contract-inspection",
+            "versioned-contracts",
             "sqlite-ledger",
+            "content-addressed-artifacts",
+            "artifact-ingestion",
+            "evidence-event-ingestion",
+            "exact-retrieval",
             "lexical-retrieval",
+            "markdown-projection",
+        ],
+        "planned": [
             "temporal-graph",
             "evidence-bound-reasoning",
-            "markdown-okf-projections",
+            "okf-compatible-projection",
+            "vector-fallback",
+            "daemon-transports",
+            "integrations",
         ],
     }
 
-    first["implemented"].append("sqlite-ledger")
-    assert "sqlite-ledger" not in second["implemented"]
+    first["implemented"].append("temporal-graph")
+    assert "temporal-graph" not in second["implemented"]

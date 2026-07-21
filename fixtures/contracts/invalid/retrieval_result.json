@@ -1,0 +1,20 @@
+{
+  "schema_version": "praxisledger.retrieval_result/v1",
+  "ok": true,
+  "request_id": "ret_invalid_rank",
+  "ledger_revision": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+  "hits": [
+    {
+      "rank": 0,
+      "source_ref": "event:evt_ingestion_fixture",
+      "source": {"kind": "event", "id": "evt_ingestion_fixture"},
+      "chunk_ordinal": null,
+      "content": "invalid zero rank",
+      "citations": ["event:evt_ingestion_fixture"],
+      "stages": ["exact"],
+      "signals": {"exact_match": 1.0},
+      "source_metadata": {"event_type": "test.ingestion"}
+    }
+  ],
+  "result_fingerprint": "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+}

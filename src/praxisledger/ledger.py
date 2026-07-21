@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from types import TracebackType
@@ -26,6 +26,30 @@ from praxisledger.ingestion import (
     MissingReferenceError,
     validate_artifact_input,
     validate_event_document,
+)
+from praxisledger.markdown_projection import ProjectionReceipt, publish_markdown_projection
+from praxisledger.retrieval import (
+    MAX_INDEX_ENTRIES,
+    MAX_INDEX_TEXT_BYTES,
+    EvidenceSnapshot,
+    ExactRecord,
+    IndexReceipt,
+    IndexState,
+    LexicalIndexEntry,
+    LexicalMatch,
+    LexicalSource,
+    RetrievalRequest,
+    RetrievalResourceLimitError,
+    RetrievalResult,
+    RetrievalStorageError,
+    SourceMetadata,
+    chunk_text,
+    compile_lexical_query,
+    content_digest,
+    exact_hit,
+    is_text_media_type,
+    lexical_hit,
+    parse_retrieval_request,
 )
 
 
@@ -61,6 +85,25 @@ class LedgerRepository(Protocol):
 
     def integrity_check(self) -> tuple[str, ...]:
         """Return deterministic integrity diagnostics."""
+
+    def ledger_revision(self) -> str:
+        """Return a deterministic current-state logical fingerprint."""
+
+    def evidence_snapshot(self) -> EvidenceSnapshot:
+        """Return bounded canonical records captured at one revision."""
+
+    def lexical_index_state(self) -> IndexState | None:
+        """Return derived lexical-index state without claiming freshness."""
+
+    def replace_lexical_index(
+        self, entries: Sequence[LexicalIndexEntry], ledger_revision: str
+    ) -> IndexReceipt:
+        """Atomically replace the derived lexical index."""
+
+    def retrieve_records(
+        self, request: RetrievalRequest, compiled_query: str | None
+    ) -> tuple[str, tuple[ExactRecord, ...], tuple[LexicalMatch, ...]]:
+        """Execute exact and lexical selection in a consistent read transaction."""
 
     def read_artifact(self, digest: str) -> ArtifactRecord | None:
         """Return canonical artifact metadata if present."""
@@ -140,6 +183,11 @@ class Ledger:
 
         return self.repository.integrity_check()
 
+    def ledger_revision(self) -> str:
+        """Return a deterministic fingerprint of current logical ledger state."""
+
+        return self.repository.ledger_revision()
+
     def ingest_artifact(self, document: Mapping[str, object], content: bytes) -> IngestReceipt:
         """Validate, publish, and transactionally register one immutable artifact."""
 
@@ -191,6 +239,158 @@ class Ledger:
             disposition="created" if created else "existing",
             record=persisted,
         )
+
+    def rebuild_index(self) -> IndexReceipt:
+        """Rebuild the complete derived FTS5 index for one unchanged ledger revision."""
+
+        snapshot = self.repository.evidence_snapshot()
+        entries: list[LexicalIndexEntry] = []
+        indexed_bytes = 0
+
+        def append_entry(entry: LexicalIndexEntry) -> None:
+            nonlocal indexed_bytes
+            indexed_bytes += len(entry.content.encode("utf-8"))
+            if indexed_bytes > MAX_INDEX_TEXT_BYTES:
+                raise RetrievalResourceLimitError(
+                    f"lexical source text exceeds {MAX_INDEX_TEXT_BYTES} UTF-8 bytes"
+                )
+            entries.append(entry)
+            if len(entries) > MAX_INDEX_ENTRIES:
+                raise RetrievalResourceLimitError(
+                    f"lexical index has more than {MAX_INDEX_ENTRIES} entries"
+                )
+
+        for artifact in snapshot.artifacts:
+            if not is_text_media_type(artifact.media_type):
+                continue
+            try:
+                raw_content = self.artifact_store.read(artifact.digest)
+                text = raw_content.decode("utf-8")
+            except UnicodeDecodeError as error:
+                raise RetrievalStorageError(
+                    f"text artifact {artifact.digest} is not valid UTF-8"
+                ) from error
+            except (
+                ArtifactNotFoundError,
+                ArtifactCorruptionError,
+                ArtifactStoreError,
+                OSError,
+            ) as error:
+                raise RetrievalStorageError(
+                    f"could not read text artifact {artifact.digest} for indexing"
+                ) from error
+            for ordinal, content in chunk_text(text):
+                append_entry(
+                    LexicalIndexEntry(
+                        source=LexicalSource(
+                            source_ref=f"artifact:{artifact.digest}#chunk={ordinal}",
+                            source_kind="artifact",
+                            source_id=artifact.digest,
+                            event_id=None,
+                            chunk_ordinal=ordinal,
+                            content_digest=content_digest(content),
+                            metadata=SourceMetadata(media_type=artifact.media_type),
+                        ),
+                        content=content,
+                    )
+                )
+        for event in snapshot.events:
+            for observation in event.observations:
+                for ordinal, content in chunk_text(observation.body):
+                    append_entry(
+                        LexicalIndexEntry(
+                            source=LexicalSource(
+                                source_ref=(
+                                    f"observation:{event.event_id}:"
+                                    f"{observation.observation_id}#chunk={ordinal}"
+                                ),
+                                source_kind="observation",
+                                source_id=observation.observation_id,
+                                event_id=event.event_id,
+                                chunk_ordinal=ordinal,
+                                content_digest=content_digest(content),
+                                metadata=SourceMetadata(
+                                    event_type=event.event_type,
+                                    observation_kind=observation.kind,
+                                ),
+                            ),
+                            content=content,
+                        )
+                    )
+        entries.sort(key=lambda entry: entry.source.source_ref)
+        return self.repository.replace_lexical_index(entries, snapshot.ledger_revision)
+
+    def retrieve(self, request: RetrievalRequest | Mapping[str, object]) -> RetrievalResult:
+        """Run bounded exact-then-lexical retrieval against current ledger state."""
+
+        parsed = (
+            request if isinstance(request, RetrievalRequest) else parse_retrieval_request(request)
+        )
+        compiled = None if parsed.lexical is None else compile_lexical_query(parsed.lexical)
+        revision, exact_records, lexical_matches = self.repository.retrieve_records(
+            parsed, compiled
+        )
+        hits = [exact_hit(record) for record in exact_records]
+        hits.extend(
+            lexical_hit(match, self._resolve_lexical_content(match.source))
+            for match in lexical_matches
+        )
+        bounded = tuple(
+            hit.with_rank(rank) for rank, hit in enumerate(hits[: parsed.limit], start=1)
+        )
+        return RetrievalResult(
+            request_id=parsed.request_id,
+            ledger_revision=revision,
+            hits=bounded,
+        )
+
+    def project_markdown(self, ledger_revision: str, output_path: str | Path) -> ProjectionReceipt:
+        """Create a deterministic Markdown evidence projection at a named revision."""
+
+        snapshot = self.repository.evidence_snapshot()
+        return publish_markdown_projection(snapshot, ledger_revision, output_path)
+
+    def _resolve_lexical_content(self, source: LexicalSource) -> str:
+        if source.source_kind == "artifact":
+            artifact = self.repository.read_artifact(source.source_id)
+            if artifact is None or not is_text_media_type(artifact.media_type):
+                raise RetrievalStorageError(
+                    f"indexed artifact source is missing or no longer textual: {source.source_id}"
+                )
+            try:
+                text = self.artifact_store.read(source.source_id).decode("utf-8")
+            except (
+                UnicodeDecodeError,
+                ArtifactNotFoundError,
+                ArtifactCorruptionError,
+                ArtifactStoreError,
+                OSError,
+            ) as error:
+                raise RetrievalStorageError(
+                    f"could not resolve indexed artifact source {source.source_id}"
+                ) from error
+        else:
+            if source.event_id is None:
+                raise RetrievalStorageError("indexed observation source lost its event ID")
+            event = self.repository.read_event(source.event_id)
+            if event is None:
+                raise RetrievalStorageError(f"indexed event source is missing: {source.event_id}")
+            observation = next(
+                (item for item in event.observations if item.observation_id == source.source_id),
+                None,
+            )
+            if observation is None:
+                raise RetrievalStorageError(
+                    f"indexed observation source is missing: {source.source_ref}"
+                )
+            text = observation.body
+        chunks = dict(chunk_text(text))
+        content = chunks.get(source.chunk_ordinal)
+        if content is None or content_digest(content) != source.content_digest:
+            raise RetrievalStorageError(
+                f"indexed source digest does not match canonical evidence: {source.source_ref}"
+            )
+        return content
 
     def close(self) -> None:
         """Close both adapters, attempting each even if the other fails."""

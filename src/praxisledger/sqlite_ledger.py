@@ -32,10 +32,42 @@ from praxisledger.ingestion import (
     validate_event_document,
 )
 from praxisledger.ledger import LedgerSettings
+from praxisledger.retrieval import (
+    FTS_PROGRESS_INTERVAL,
+    MAX_FTS_PROGRESS_CALLBACKS,
+    MAX_INDEX_ENTRIES,
+    MAX_INDEX_TEXT_BYTES,
+    MAX_LEDGER_BYTES,
+    MAX_LEDGER_RECORDS,
+    EvidenceSnapshot,
+    ExactRecord,
+    ExactSelector,
+    IndexReceipt,
+    IndexState,
+    LexicalIndexEntry,
+    LexicalMatch,
+    LexicalSource,
+    RetrievalError,
+    RetrievalFilters,
+    RetrievalRequest,
+    RetrievalResourceLimitError,
+    RetrievalRevisionMismatchError,
+    RetrievalStorageError,
+    SourceMetadata,
+    StaleIndexError,
+    build_index_fingerprint,
+    canonical_json,
+    content_digest,
+)
 
-CURRENT_SCHEMA_VERSION: Final = 3
+CURRENT_SCHEMA_VERSION: Final = 4
 DEFAULT_BUSY_TIMEOUT_MS: Final = 5_000
 MAX_BUSY_TIMEOUT_MS: Final = 60_000
+MAX_SQLITE_VALUE_BYTES: Final = 32 * 1024 * 1024
+MAX_SQLITE_SQL_BYTES: Final = 1024 * 1024
+MAX_INDEX_MAPPING_BYTES: Final = 16 * 1024 * 1024
+MAX_FTS_STATE_RECORDS: Final = 100_000
+MAX_FTS_STATE_BYTES: Final = 64 * 1024 * 1024
 _SQLITE_ASCII_LOWER_TRANSLATION: Final = str.maketrans(
     {chr(code): chr(code + 32) for code in range(ord("A"), ord("Z") + 1)}
 )
@@ -277,6 +309,65 @@ _MIGRATIONS: Final[tuple[Migration, ...]] = (
             """,
         ),
     ),
+    Migration(
+        version=4,
+        name="lexical_retrieval",
+        statements=(
+            """
+            CREATE TABLE lexical_sources (
+                row_id INTEGER PRIMARY KEY CHECK (row_id > 0),
+                source_ref TEXT NOT NULL UNIQUE,
+                source_kind TEXT NOT NULL CHECK (source_kind IN ('artifact', 'observation')),
+                source_id TEXT NOT NULL,
+                event_id TEXT,
+                chunk_ordinal INTEGER NOT NULL CHECK (chunk_ordinal >= 0),
+                content_digest TEXT NOT NULL
+                    CHECK (
+                        length(content_digest) = 71
+                        AND substr(content_digest, 1, 7) = 'sha256:'
+                        AND substr(content_digest, 8) NOT GLOB '*[^0-9a-f]*'
+                    ),
+                media_type TEXT,
+                event_type TEXT,
+                observation_kind TEXT,
+                CHECK (
+                    (source_kind = 'artifact' AND event_id IS NULL AND media_type IS NOT NULL)
+                    OR
+                    (source_kind = 'observation' AND event_id IS NOT NULL
+                        AND event_type IS NOT NULL AND observation_kind IS NOT NULL)
+                )
+            ) STRICT
+            """,
+            """
+            CREATE VIRTUAL TABLE lexical_fts
+            USING fts5(content, content='', tokenize='unicode61 remove_diacritics 0')
+            """,
+            """
+            CREATE TABLE lexical_index_state (
+                singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+                ledger_revision TEXT NOT NULL
+                    CHECK (
+                        length(ledger_revision) = 71
+                        AND substr(ledger_revision, 1, 7) = 'sha256:'
+                        AND substr(ledger_revision, 8) NOT GLOB '*[^0-9a-f]*'
+                    ),
+                entry_count INTEGER NOT NULL CHECK (entry_count >= 0),
+                index_fingerprint TEXT NOT NULL
+                    CHECK (
+                        length(index_fingerprint) = 71
+                        AND substr(index_fingerprint, 1, 7) = 'sha256:'
+                        AND substr(index_fingerprint, 8) NOT GLOB '*[^0-9a-f]*'
+                    ),
+                fts_state_fingerprint TEXT NOT NULL
+                    CHECK (
+                        length(fts_state_fingerprint) = 71
+                        AND substr(fts_state_fingerprint, 1, 7) = 'sha256:'
+                        AND substr(fts_state_fingerprint, 8) NOT GLOB '*[^0-9a-f]*'
+                    )
+            ) STRICT, WITHOUT ROWID
+            """,
+        ),
+    ),
 )
 
 
@@ -314,6 +405,14 @@ def _reject_symlink_components(path: Path) -> None:
 
 
 def _configure_connection(connection: sqlite3.Connection, busy_timeout_ms: int) -> None:
+    connection.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, MAX_SQLITE_VALUE_BYTES)
+    connection.setlimit(sqlite3.SQLITE_LIMIT_SQL_LENGTH, MAX_SQLITE_SQL_BYTES)
+    connection.setlimit(sqlite3.SQLITE_LIMIT_COLUMN, 100)
+    connection.setlimit(sqlite3.SQLITE_LIMIT_EXPR_DEPTH, 100)
+    connection.setlimit(sqlite3.SQLITE_LIMIT_COMPOUND_SELECT, 50)
+    connection.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, 1_000)
+    connection.setlimit(sqlite3.SQLITE_LIMIT_ATTACHED, 0)
+    connection.setlimit(sqlite3.SQLITE_LIMIT_WORKER_THREADS, 0)
     connection.execute(f"PRAGMA busy_timeout = {busy_timeout_ms}")
     connection.execute("PRAGMA foreign_keys = ON")
     connection.execute("PRAGMA trusted_schema = OFF")
@@ -903,6 +1002,931 @@ def _missing_ids(
     return tuple(sorted(set(values) - found))
 
 
+_LEDGER_REVISION_TABLES: Final[tuple[tuple[str, tuple[str, ...], tuple[str, ...]], ...]] = (
+    (
+        "artifacts",
+        (
+            "digest",
+            "media_type",
+            "original_byte_size",
+            "stored_byte_size",
+            "storage_encoding",
+            "created_at",
+            "provenance_json",
+            "metadata_json",
+        ),
+        ("digest",),
+    ),
+    (
+        "evidence_events",
+        ("event_id", "event_type", "observed_at", "recorded_at", "source_json", "metadata_json"),
+        ("event_id",),
+    ),
+    (
+        "observations",
+        ("event_id", "observation_id", "kind", "body", "attributes_json", "ordinal"),
+        ("event_id", "ordinal", "observation_id"),
+    ),
+    (
+        "entities",
+        ("entity_id", "entity_type", "name", "first_observed_at", "attributes_json"),
+        ("entity_id",),
+    ),
+    (
+        "event_artifacts",
+        ("event_id", "digest", "ordinal"),
+        ("event_id", "ordinal", "digest"),
+    ),
+    (
+        "observation_entities",
+        ("event_id", "observation_id", "entity_id", "ordinal"),
+        ("event_id", "observation_id", "ordinal", "entity_id"),
+    ),
+    (
+        "entity_aliases",
+        ("entity_id", "alias", "ordinal"),
+        ("entity_id", "ordinal", "alias"),
+    ),
+)
+
+
+def _bounded_summary(
+    row: sqlite3.Row | tuple[object, ...] | None,
+    path: str,
+    *,
+    max_records: int,
+    max_bytes: int,
+) -> tuple[int, int]:
+    if row is None or len(row) != 2 or type(row[0]) is not int or type(row[1]) is not int:
+        raise RetrievalStorageError(f"stored {path} has an invalid size summary")
+    record_count = row[0]
+    byte_count = row[1]
+    if record_count < 0 or byte_count < 0:
+        raise RetrievalStorageError(f"stored {path} has a negative size summary")
+    if record_count > max_records:
+        raise RetrievalResourceLimitError(f"stored {path} has more than {max_records} records")
+    if byte_count > max_bytes:
+        raise RetrievalResourceLimitError(f"stored {path} exceeds {max_bytes} aggregate bytes")
+    return record_count, byte_count
+
+
+def _ledger_revision_preflight(connection: sqlite3.Connection) -> None:
+    total_records = 0
+    total_bytes = 0
+    for table_name, columns, _ in _LEDGER_REVISION_TABLES:
+        remaining_records = MAX_LEDGER_RECORDS - total_records
+        remaining_bytes = MAX_LEDGER_BYTES - total_bytes
+        selected_columns = ", ".join(columns)
+        byte_expression = " + ".join(
+            f"coalesce(length(CAST({column} AS BLOB)), 0)" for column in columns
+        )
+        row = connection.execute(
+            f"""
+            SELECT count(*), coalesce(sum({byte_expression}), 0)
+            FROM (
+                SELECT {selected_columns} FROM {table_name} LIMIT ?
+            )
+            """,
+            (remaining_records + 1,),
+        ).fetchone()
+        record_count, byte_count = _bounded_summary(
+            row,
+            "canonical ledger state",
+            max_records=remaining_records,
+            max_bytes=remaining_bytes,
+        )
+        total_records += record_count
+        total_bytes += byte_count
+
+
+def _ledger_revision(connection: sqlite3.Connection) -> str:
+    """Hash ordered logical state while deliberately excluding rebuildable projections."""
+
+    _ledger_revision_preflight(connection)
+    digest = hashlib.sha256()
+    header = b'{"schema_version":"praxisledger.ledger-revision/v1"}\n'
+    digest.update(header)
+    encoded_bytes = len(header)
+    try:
+        for table_name, columns, ordering in _LEDGER_REVISION_TABLES:
+            marker = canonical_json({"table": table_name}).encode("utf-8") + b"\n"
+            encoded_bytes += len(marker)
+            if encoded_bytes > MAX_LEDGER_BYTES:
+                raise RetrievalResourceLimitError(
+                    f"canonical ledger state exceeds {MAX_LEDGER_BYTES} serialized bytes"
+                )
+            digest.update(marker)
+            statement = (
+                f"SELECT {', '.join(columns)} FROM {table_name} ORDER BY {', '.join(ordering)}"
+            )
+            for row in connection.execute(statement):
+                encoded = canonical_json(list(row)).encode("utf-8") + b"\n"
+                encoded_bytes += len(encoded)
+                if encoded_bytes > MAX_LEDGER_BYTES:
+                    raise RetrievalResourceLimitError(
+                        f"canonical ledger state exceeds {MAX_LEDGER_BYTES} serialized bytes"
+                    )
+                digest.update(encoded)
+    except RetrievalError:
+        raise
+    except (OverflowError, TypeError, ValueError, sqlite3.Error) as error:
+        raise RetrievalStorageError("could not fingerprint canonical ledger state") from error
+    return f"sha256:{digest.hexdigest()}"
+
+
+def _sum_blob_bytes(values: Iterable[object], path: str) -> None:
+    total = 0
+    for value in values:
+        if not isinstance(value, bytes):
+            raise RetrievalStorageError(f"stored {path} is not bounded byte text")
+        total += len(value)
+        if total > MAX_JSON_DOCUMENT_BYTES:
+            raise RetrievalResourceLimitError(
+                f"stored {path} exceeds {MAX_JSON_DOCUMENT_BYTES} aggregate bytes"
+            )
+
+
+def _bounded_blob_rows(
+    connection: sqlite3.Connection,
+    *,
+    summary_statement: str,
+    rows_statement: str,
+    parameters: Sequence[object],
+    path: str,
+    max_records: int,
+) -> tuple[sqlite3.Row, ...]:
+    expected_count, _ = _bounded_summary(
+        connection.execute(summary_statement, parameters).fetchone(),
+        path,
+        max_records=max_records,
+        max_bytes=MAX_JSON_DOCUMENT_BYTES,
+    )
+    rows = tuple(connection.execute(rows_statement, parameters).fetchall())
+    if len(rows) != expected_count:
+        raise RetrievalStorageError(f"stored {path} changed during bounded read")
+    _sum_blob_bytes((value for row in rows for value in row), path)
+    return rows
+
+
+def _stored_json_value(value: object, path: str) -> object:
+    if not isinstance(value, bytes):
+        raise RetrievalStorageError(f"stored {path} is not bounded JSON bytes")
+    wrapped = b'{"value":' + value + b"}"
+    try:
+        return parse_json_document(wrapped, source=f"stored {path}")["value"]
+    except IngestionError as error:
+        raise RetrievalStorageError(f"stored {path} is not canonical bounded JSON") from error
+
+
+def _bounded_exact_content(value: object, source_ref: str) -> str:
+    try:
+        content = canonical_json(value)
+    except (TypeError, ValueError, OverflowError) as error:
+        raise RetrievalStorageError(f"exact source {source_ref} is not canonical JSON") from error
+    if len(content.encode("utf-8")) > MAX_JSON_DOCUMENT_BYTES:
+        raise RetrievalResourceLimitError(
+            f"exact source {source_ref} exceeds {MAX_JSON_DOCUMENT_BYTES} UTF-8 bytes"
+        )
+    return content
+
+
+def _bounded_subject_references(
+    connection: sqlite3.Connection, subject_kind: str, subject_id: str
+) -> tuple[str, ...]:
+    rows = _bounded_blob_rows(
+        connection,
+        summary_statement="""
+            SELECT count(*), coalesce(sum(
+                length(event_id) + length(observation_id)
+            ), 0)
+            FROM (
+                SELECT CAST(event_id AS BLOB) AS event_id,
+                       CAST(observation_id AS BLOB) AS observation_id
+                FROM evidence_links
+                WHERE subject_kind = ? AND subject_id = ?
+                ORDER BY ordinal, event_id, observation_id
+                LIMIT 257
+            )
+        """,
+        rows_statement="""
+            SELECT CAST(event_id AS BLOB) AS event_id,
+                   CAST(observation_id AS BLOB) AS observation_id
+            FROM evidence_links
+            WHERE subject_kind = ? AND subject_id = ?
+            ORDER BY ordinal, event_id, observation_id
+            LIMIT 257
+        """,
+        parameters=(subject_kind, subject_id),
+        path=f"exact {subject_kind} {subject_id} evidence references",
+        max_records=256,
+    )
+    return tuple(
+        f"observation:{_stored_utf8(row['event_id'], 'evidence event ID')}:"
+        f"{_stored_utf8(row['observation_id'], 'evidence observation ID')}"
+        for row in rows
+    )
+
+
+def _metadata_matches(metadata: SourceMetadata, filters: RetrievalFilters) -> bool:
+    return (
+        (not filters.media_types or metadata.media_type in filters.media_types)
+        and (not filters.event_types or metadata.event_type in filters.event_types)
+        and (
+            not filters.observation_kinds or metadata.observation_kind in filters.observation_kinds
+        )
+    )
+
+
+def _exact_record(
+    connection: sqlite3.Connection, selector: ExactSelector, filters: RetrievalFilters
+) -> ExactRecord | None:
+    source_ref = selector.source_ref
+    if selector.kind == "artifact":
+        artifact = _select_artifact(connection, selector.source_id)
+        if artifact is None:
+            return None
+        metadata = SourceMetadata(media_type=artifact.media_type)
+        content = _bounded_exact_content(artifact.as_dict(), source_ref)
+        citations = (source_ref,)
+    elif selector.kind == "event":
+        event = _select_event(connection, selector.source_id)
+        if event is None:
+            return None
+        metadata = SourceMetadata(event_type=event.event_type)
+        content = _bounded_exact_content(event.as_dict(), source_ref)
+        citations = (source_ref,)
+    elif selector.kind == "observation":
+        if selector.event_id is None:
+            raise RetrievalStorageError("validated observation selector lost its event ID")
+        event = _select_event(connection, selector.event_id)
+        if event is None:
+            return None
+        observation = next(
+            (item for item in event.observations if item.observation_id == selector.source_id),
+            None,
+        )
+        if observation is None:
+            return None
+        metadata = SourceMetadata(event_type=event.event_type, observation_kind=observation.kind)
+        content = observation.body
+        citations = (source_ref,)
+    elif selector.kind == "entity":
+        entity_count, _ = _bounded_summary(
+            connection.execute(
+                """
+                SELECT count(*), coalesce(sum(
+                    length(CAST(entity_id AS BLOB))
+                    + length(CAST(entity_type AS BLOB))
+                    + length(CAST(name AS BLOB))
+                    + length(CAST(first_observed_at AS BLOB))
+                    + length(CAST(attributes_json AS BLOB))
+                ), 0)
+                FROM entities WHERE entity_id = ?
+                """,
+                (selector.source_id,),
+            ).fetchone(),
+            f"entity {selector.source_id}",
+            max_records=1,
+            max_bytes=MAX_JSON_DOCUMENT_BYTES,
+        )
+        if entity_count == 0:
+            return None
+        row = connection.execute(
+            """
+            SELECT CAST(entity_id AS BLOB) AS entity_id,
+                   CAST(entity_type AS BLOB) AS entity_type,
+                   CAST(name AS BLOB) AS name,
+                   CAST(first_observed_at AS BLOB) AS first_observed_at,
+                   CAST(attributes_json AS BLOB) AS attributes_json
+            FROM entities WHERE entity_id = ?
+            """,
+            (selector.source_id,),
+        ).fetchone()
+        if row is None:
+            raise RetrievalStorageError(f"entity {selector.source_id} changed during bounded read")
+        _sum_blob_bytes(row, f"entity {selector.source_id}")
+        alias_rows = _bounded_blob_rows(
+            connection,
+            summary_statement="""
+                SELECT count(*), coalesce(sum(length(alias)), 0)
+                FROM (
+                    SELECT CAST(alias AS BLOB) AS alias
+                    FROM entity_aliases
+                    WHERE entity_id = ? ORDER BY ordinal, alias LIMIT 513
+                )
+            """,
+            rows_statement="""
+                SELECT CAST(alias AS BLOB) AS alias
+                FROM entity_aliases
+                WHERE entity_id = ? ORDER BY ordinal, alias LIMIT 513
+            """,
+            parameters=(selector.source_id,),
+            path=f"entity {selector.source_id} aliases",
+            max_records=512,
+        )
+        aliases = [_stored_utf8(alias["alias"], "entity alias") for alias in alias_rows]
+        references = _bounded_subject_references(connection, "entity", selector.source_id)
+        content = _bounded_exact_content(
+            {
+                "entity_id": _stored_utf8(row["entity_id"], "entity ID"),
+                "entity_type": _stored_utf8(row["entity_type"], "entity type"),
+                "name": _stored_utf8(row["name"], "entity name"),
+                "first_observed_at": _stored_utf8(
+                    row["first_observed_at"], "entity first_observed_at"
+                ),
+                "aliases": aliases,
+                "attributes": _stored_json_object(row["attributes_json"], "entity attributes"),
+                "evidence_refs": list(references),
+            },
+            source_ref,
+        )
+        metadata = SourceMetadata()
+        citations = references or (source_ref,)
+    elif selector.kind == "edge":
+        edge_count, _ = _bounded_summary(
+            connection.execute(
+                """
+                SELECT count(*), coalesce(sum(
+                    length(CAST(edge_id AS BLOB))
+                    + length(CAST(source_entity_id AS BLOB))
+                    + length(CAST(target_entity_id AS BLOB))
+                    + length(CAST(relation_type AS BLOB))
+                    + length(CAST(valid_from AS BLOB))
+                    + coalesce(length(CAST(valid_until AS BLOB)), 0)
+                    + length(CAST(confidence AS BLOB))
+                    + length(CAST(status AS BLOB))
+                ), 0)
+                FROM graph_edges WHERE edge_id = ?
+                """,
+                (selector.source_id,),
+            ).fetchone(),
+            f"edge {selector.source_id}",
+            max_records=1,
+            max_bytes=MAX_JSON_DOCUMENT_BYTES,
+        )
+        if edge_count == 0:
+            return None
+        row = connection.execute(
+            """
+            SELECT CAST(edge_id AS BLOB) AS edge_id,
+                   CAST(source_entity_id AS BLOB) AS source_entity_id,
+                   CAST(target_entity_id AS BLOB) AS target_entity_id,
+                   CAST(relation_type AS BLOB) AS relation_type,
+                   CAST(valid_from AS BLOB) AS valid_from,
+                   CAST(valid_until AS BLOB) AS valid_until,
+                   confidence,
+                   CAST(status AS BLOB) AS status
+            FROM graph_edges WHERE edge_id = ?
+            """,
+            (selector.source_id,),
+        ).fetchone()
+        if row is None:
+            raise RetrievalStorageError(f"edge {selector.source_id} changed during bounded read")
+        _sum_blob_bytes(
+            (value for value in row if isinstance(value, bytes)),
+            f"edge {selector.source_id}",
+        )
+        supersession_rows = _bounded_blob_rows(
+            connection,
+            summary_statement="""
+                SELECT count(*), coalesce(sum(length(superseded_edge_id)), 0)
+                FROM (
+                    SELECT CAST(superseded_edge_id AS BLOB) AS superseded_edge_id
+                    FROM edge_supersessions
+                    WHERE edge_id = ? ORDER BY superseded_edge_id LIMIT 257
+                )
+            """,
+            rows_statement="""
+                SELECT CAST(superseded_edge_id AS BLOB) AS superseded_edge_id
+                FROM edge_supersessions
+                WHERE edge_id = ? ORDER BY superseded_edge_id LIMIT 257
+            """,
+            parameters=(selector.source_id,),
+            path=f"edge {selector.source_id} supersessions",
+            max_records=256,
+        )
+        supersedes = [
+            _stored_utf8(item["superseded_edge_id"], "superseded edge ID")
+            for item in supersession_rows
+        ]
+        references = _bounded_subject_references(connection, "edge", selector.source_id)
+        content = _bounded_exact_content(
+            {
+                "edge_id": _stored_utf8(row["edge_id"], "edge ID"),
+                "source_entity_id": _stored_utf8(row["source_entity_id"], "edge source entity ID"),
+                "target_entity_id": _stored_utf8(row["target_entity_id"], "edge target entity ID"),
+                "relation_type": _stored_utf8(row["relation_type"], "edge relation type"),
+                "valid_from": _stored_utf8(row["valid_from"], "edge valid_from"),
+                "valid_until": (
+                    None
+                    if row["valid_until"] is None
+                    else _stored_utf8(row["valid_until"], "edge valid_until")
+                ),
+                "confidence": float(row["confidence"]),
+                "status": _stored_utf8(row["status"], "edge status"),
+                "supersedes_edge_ids": supersedes,
+                "evidence_refs": list(references),
+            },
+            source_ref,
+        )
+        metadata = SourceMetadata()
+        citations = references or (source_ref,)
+    else:
+        claim_count, _ = _bounded_summary(
+            connection.execute(
+                """
+                SELECT count(*), coalesce(sum(
+                    length(CAST(claim_id AS BLOB))
+                    + length(CAST(subject_entity_id AS BLOB))
+                    + length(CAST(predicate AS BLOB))
+                    + length(CAST(object_kind AS BLOB))
+                    + coalesce(length(CAST(object_entity_id AS BLOB)), 0)
+                    + coalesce(length(CAST(object_json AS BLOB)), 0)
+                    + length(CAST(valid_from AS BLOB))
+                    + coalesce(length(CAST(valid_until AS BLOB)), 0)
+                    + length(CAST(confidence AS BLOB))
+                    + length(CAST(status AS BLOB))
+                    + length(CAST(derived_at AS BLOB))
+                ), 0)
+                FROM claims WHERE claim_id = ?
+                """,
+                (selector.source_id,),
+            ).fetchone(),
+            f"claim {selector.source_id}",
+            max_records=1,
+            max_bytes=MAX_JSON_DOCUMENT_BYTES,
+        )
+        if claim_count == 0:
+            return None
+        row = connection.execute(
+            """
+            SELECT CAST(claim_id AS BLOB) AS claim_id,
+                   CAST(subject_entity_id AS BLOB) AS subject_entity_id,
+                   CAST(predicate AS BLOB) AS predicate,
+                   CAST(object_kind AS BLOB) AS object_kind,
+                   CAST(object_entity_id AS BLOB) AS object_entity_id,
+                   CAST(object_json AS BLOB) AS object_json,
+                   CAST(valid_from AS BLOB) AS valid_from,
+                   CAST(valid_until AS BLOB) AS valid_until,
+                   confidence,
+                   CAST(status AS BLOB) AS status,
+                   CAST(derived_at AS BLOB) AS derived_at
+            FROM claims WHERE claim_id = ?
+            """,
+            (selector.source_id,),
+        ).fetchone()
+        if row is None:
+            raise RetrievalStorageError(f"claim {selector.source_id} changed during bounded read")
+        _sum_blob_bytes(
+            (value for value in row if isinstance(value, bytes)),
+            f"claim {selector.source_id}",
+        )
+        supersession_rows = _bounded_blob_rows(
+            connection,
+            summary_statement="""
+                SELECT count(*), coalesce(sum(length(superseded_claim_id)), 0)
+                FROM (
+                    SELECT CAST(superseded_claim_id AS BLOB) AS superseded_claim_id
+                    FROM claim_supersessions
+                    WHERE claim_id = ? ORDER BY superseded_claim_id LIMIT 257
+                )
+            """,
+            rows_statement="""
+                SELECT CAST(superseded_claim_id AS BLOB) AS superseded_claim_id
+                FROM claim_supersessions
+                WHERE claim_id = ? ORDER BY superseded_claim_id LIMIT 257
+            """,
+            parameters=(selector.source_id,),
+            path=f"claim {selector.source_id} supersessions",
+            max_records=256,
+        )
+        supersedes = [
+            _stored_utf8(item["superseded_claim_id"], "superseded claim ID")
+            for item in supersession_rows
+        ]
+        references = _bounded_subject_references(connection, "claim", selector.source_id)
+        object_kind = _stored_utf8(row["object_kind"], "claim object kind")
+        object_value = (
+            {"entity_id": _stored_utf8(row["object_entity_id"], "claim object entity ID")}
+            if object_kind == "entity"
+            else {"value": _stored_json_value(row["object_json"], "claim object value")}
+        )
+        content = _bounded_exact_content(
+            {
+                "claim_id": _stored_utf8(row["claim_id"], "claim ID"),
+                "subject_entity_id": _stored_utf8(
+                    row["subject_entity_id"], "claim subject entity ID"
+                ),
+                "predicate": _stored_utf8(row["predicate"], "claim predicate"),
+                "object": object_value,
+                "valid_from": _stored_utf8(row["valid_from"], "claim valid_from"),
+                "valid_until": (
+                    None
+                    if row["valid_until"] is None
+                    else _stored_utf8(row["valid_until"], "claim valid_until")
+                ),
+                "confidence": float(row["confidence"]),
+                "status": _stored_utf8(row["status"], "claim status"),
+                "derived_at": _stored_utf8(row["derived_at"], "claim derived_at"),
+                "supersedes_claim_ids": supersedes,
+                "evidence_refs": list(references),
+            },
+            source_ref,
+        )
+        metadata = SourceMetadata()
+        citations = references or (source_ref,)
+    if not _metadata_matches(metadata, filters):
+        return None
+    return ExactRecord(
+        source_ref=source_ref,
+        source_kind=selector.kind,
+        source_id=selector.source_id,
+        event_id=selector.event_id,
+        content=content,
+        citations=citations,
+        metadata=metadata,
+    )
+
+
+_FTS_STATE_QUERIES: Final[tuple[tuple[str, str, str], ...]] = (
+    (
+        "data",
+        "SELECT id, CAST(block AS BLOB) AS block FROM lexical_fts_data ORDER BY id",
+        """
+        SELECT count(*), coalesce(sum(
+            length(CAST(id AS BLOB)) + length(CAST(block AS BLOB))
+        ), 0)
+        FROM (SELECT id, block FROM lexical_fts_data LIMIT ?)
+        """,
+    ),
+    (
+        "docsize",
+        "SELECT id, CAST(sz AS BLOB) AS sz FROM lexical_fts_docsize ORDER BY id",
+        """
+        SELECT count(*), coalesce(sum(
+            length(CAST(id AS BLOB)) + length(CAST(sz AS BLOB))
+        ), 0)
+        FROM (SELECT id, sz FROM lexical_fts_docsize LIMIT ?)
+        """,
+    ),
+    (
+        "idx",
+        """SELECT segid, CAST(term AS BLOB) AS term, pgno
+           FROM lexical_fts_idx ORDER BY segid, term""",
+        """
+        SELECT count(*), coalesce(sum(
+            length(CAST(segid AS BLOB)) + length(CAST(term AS BLOB))
+            + length(CAST(pgno AS BLOB))
+        ), 0)
+        FROM (SELECT segid, term, pgno FROM lexical_fts_idx LIMIT ?)
+        """,
+    ),
+    (
+        "config",
+        """SELECT CAST(k AS BLOB) AS k, CAST(v AS BLOB) AS v
+           FROM lexical_fts_config ORDER BY k""",
+        """
+        SELECT count(*), coalesce(sum(
+            length(CAST(k AS BLOB)) + length(CAST(v AS BLOB))
+        ), 0)
+        FROM (SELECT k, v FROM lexical_fts_config LIMIT ?)
+        """,
+    ),
+)
+
+
+def _encoded_fts_state_value(value: object) -> bytes:
+    if type(value) is int:
+        encoded = str(value).encode("ascii")
+        tag = b"i"
+    elif isinstance(value, bytes):
+        encoded = value
+        tag = b"b"
+    else:
+        raise RetrievalStorageError("FTS5 state contains an invalid value type")
+    return tag + len(encoded).to_bytes(8, "big") + encoded
+
+
+def _fts_state_fingerprint(connection: sqlite3.Connection) -> str:
+    total_records = 0
+    total_bytes = 0
+    for _, _, summary_statement in _FTS_STATE_QUERIES:
+        remaining_records = MAX_FTS_STATE_RECORDS - total_records
+        remaining_bytes = MAX_FTS_STATE_BYTES - total_bytes
+        count, byte_count = _bounded_summary(
+            connection.execute(summary_statement, (remaining_records + 1,)).fetchone(),
+            "FTS5 token state",
+            max_records=remaining_records,
+            max_bytes=remaining_bytes,
+        )
+        total_records += count
+        total_bytes += byte_count
+
+    digest = hashlib.sha256()
+    digest.update(b"praxisledger.fts-state/v1\n")
+    for table_name, rows_statement, _ in _FTS_STATE_QUERIES:
+        digest.update(table_name.encode("ascii") + b"\n")
+        for row in connection.execute(rows_statement):
+            digest.update(b"r")
+            for value in row:
+                digest.update(_encoded_fts_state_value(value))
+    return f"sha256:{digest.hexdigest()}"
+
+
+def _expected_fts_state_fingerprint(entries: Sequence[LexicalIndexEntry]) -> str:
+    connection = sqlite3.connect(":memory:", isolation_level=None)
+    try:
+        connection.row_factory = sqlite3.Row
+        connection.enable_load_extension(False)
+        connection.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, MAX_SQLITE_VALUE_BYTES)
+        connection.setlimit(sqlite3.SQLITE_LIMIT_SQL_LENGTH, MAX_SQLITE_SQL_BYTES)
+        connection.execute(
+            """CREATE VIRTUAL TABLE lexical_fts
+               USING fts5(content, content='', tokenize='unicode61 remove_diacritics 0')"""
+        )
+        connection.execute("BEGIN IMMEDIATE")
+        connection.executemany(
+            "INSERT INTO lexical_fts(rowid, content) VALUES (?, ?)",
+            ((row_id, entry.content) for row_id, entry in enumerate(entries, start=1)),
+        )
+        connection.execute("COMMIT")
+        return _fts_state_fingerprint(connection)
+    except RetrievalError:
+        if connection.in_transaction:
+            connection.execute("ROLLBACK")
+        raise
+    except sqlite3.Error as error:
+        if connection.in_transaction:
+            connection.execute("ROLLBACK")
+        raise RetrievalStorageError("could not prepare an FTS5 integrity seal") from error
+    finally:
+        connection.close()
+
+
+def _persisted_index_state(
+    connection: sqlite3.Connection,
+) -> tuple[IndexState, str] | None:
+    count, _ = _bounded_summary(
+        connection.execute(
+            """
+            SELECT count(*), coalesce(sum(
+                length(CAST(ledger_revision AS BLOB))
+                + length(CAST(entry_count AS BLOB))
+                + length(CAST(index_fingerprint AS BLOB))
+                + length(CAST(fts_state_fingerprint AS BLOB))
+            ), 0)
+            FROM lexical_index_state WHERE singleton = 1
+            """
+        ).fetchone(),
+        "lexical index state",
+        max_records=1,
+        max_bytes=512,
+    )
+    if count == 0:
+        return None
+    row = connection.execute(
+        """SELECT CAST(ledger_revision AS BLOB), entry_count,
+                  CAST(index_fingerprint AS BLOB), CAST(fts_state_fingerprint AS BLOB)
+           FROM lexical_index_state WHERE singleton = 1"""
+    ).fetchone()
+    if row is None or type(row[1]) is not int:
+        raise RetrievalStorageError("lexical index state changed during bounded read")
+    ledger_revision = _stored_utf8(row[0], "lexical index ledger revision")
+    index_fingerprint = _stored_utf8(row[2], "lexical index fingerprint")
+    fts_state_fingerprint = _stored_utf8(row[3], "FTS5 state fingerprint")
+    for value, path in (
+        (ledger_revision, "lexical index ledger revision"),
+        (index_fingerprint, "lexical index fingerprint"),
+        (fts_state_fingerprint, "FTS5 state fingerprint"),
+    ):
+        if not (
+            len(value) == 71
+            and value.startswith("sha256:")
+            and all(character in "0123456789abcdef" for character in value[7:])
+        ):
+            raise RetrievalStorageError(f"stored {path} is not a lowercase SHA-256 digest")
+    return (
+        IndexState(
+            ledger_revision=ledger_revision,
+            entry_count=row[1],
+            index_fingerprint=index_fingerprint,
+        ),
+        fts_state_fingerprint,
+    )
+
+
+def _index_state(connection: sqlite3.Connection) -> IndexState | None:
+    persisted = _persisted_index_state(connection)
+    return None if persisted is None else persisted[0]
+
+
+def _validated_index_state(connection: sqlite3.Connection) -> IndexState | None:
+    persisted = _persisted_index_state(connection)
+    if persisted is None:
+        return None
+    state, stored_fts_fingerprint = persisted
+    if not 0 <= state.entry_count <= MAX_INDEX_ENTRIES:
+        raise RetrievalStorageError("lexical index state has an invalid entry count")
+    mapping_count, _ = _bounded_summary(
+        connection.execute(
+            """
+            SELECT count(*), coalesce(sum(
+                length(CAST(row_id AS BLOB)) + length(CAST(source_ref AS BLOB))
+                + length(CAST(source_kind AS BLOB)) + length(CAST(source_id AS BLOB))
+                + coalesce(length(CAST(event_id AS BLOB)), 0)
+                + length(CAST(chunk_ordinal AS BLOB))
+                + length(CAST(content_digest AS BLOB))
+                + coalesce(length(CAST(media_type AS BLOB)), 0)
+                + coalesce(length(CAST(event_type AS BLOB)), 0)
+                + coalesce(length(CAST(observation_kind AS BLOB)), 0)
+            ), 0)
+            FROM (SELECT * FROM lexical_sources LIMIT ?)
+            """,
+            (MAX_INDEX_ENTRIES + 1,),
+        ).fetchone(),
+        "lexical index mappings",
+        max_records=MAX_INDEX_ENTRIES,
+        max_bytes=MAX_INDEX_MAPPING_BYTES,
+    )
+    if mapping_count != state.entry_count:
+        raise RetrievalStorageError("lexical index mapping count does not match index state")
+    rows = connection.execute(
+        """
+        SELECT row_id, CAST(source_ref AS BLOB) AS source_ref,
+               CAST(source_kind AS BLOB) AS source_kind,
+               CAST(source_id AS BLOB) AS source_id,
+               CAST(event_id AS BLOB) AS event_id, chunk_ordinal,
+               CAST(content_digest AS BLOB) AS content_digest,
+               CAST(media_type AS BLOB) AS media_type,
+               CAST(event_type AS BLOB) AS event_type,
+               CAST(observation_kind AS BLOB) AS observation_kind
+        FROM lexical_sources ORDER BY source_ref LIMIT ?
+        """,
+        (MAX_INDEX_ENTRIES + 1,),
+    ).fetchall()
+    if len(rows) != mapping_count:
+        raise RetrievalStorageError("lexical index mappings changed during bounded read")
+    if any(type(row["row_id"]) is not int for row in rows):
+        raise RetrievalStorageError("lexical index row IDs are not integers")
+    row_ids = sorted(row["row_id"] for row in rows)
+    if row_ids != list(range(1, state.entry_count + 1)):
+        raise RetrievalStorageError("lexical index row IDs are not contiguous")
+    entries = tuple(
+        LexicalIndexEntry(source=_lexical_source_from_row(row), content="") for row in rows
+    )
+    expected_fingerprint = build_index_fingerprint(state.ledger_revision, entries)
+    if expected_fingerprint != state.index_fingerprint:
+        raise RetrievalStorageError("lexical index fingerprint does not match source mappings")
+    fts_count_row = connection.execute("SELECT count(*) FROM lexical_fts").fetchone()
+    if fts_count_row is None or int(fts_count_row[0]) != state.entry_count:
+        raise RetrievalStorageError("FTS5 row count does not match index state")
+    if _fts_state_fingerprint(connection) != stored_fts_fingerprint:
+        raise RetrievalStorageError("FTS5 token state fingerprint does not match index state")
+    return state
+
+
+def _lexical_source_from_row(row: sqlite3.Row) -> LexicalSource:
+    source_kind = _stored_utf8(row["source_kind"], "lexical source kind")
+    source_id = _stored_utf8(row["source_id"], "lexical source ID")
+    event_id = (
+        None
+        if row["event_id"] is None
+        else _stored_utf8(row["event_id"], "lexical source event ID")
+    )
+    if type(row["chunk_ordinal"]) is not int or row["chunk_ordinal"] < 0:
+        raise RetrievalStorageError("lexical source has an invalid chunk ordinal")
+    ordinal = row["chunk_ordinal"]
+    source_ref = _stored_utf8(row["source_ref"], "lexical source reference")
+    media_type = (
+        None
+        if row["media_type"] is None
+        else _stored_utf8(row["media_type"], "lexical source media type")
+    )
+    event_type = (
+        None
+        if row["event_type"] is None
+        else _stored_utf8(row["event_type"], "lexical source event type")
+    )
+    observation_kind = (
+        None
+        if row["observation_kind"] is None
+        else _stored_utf8(row["observation_kind"], "lexical source observation kind")
+    )
+    if source_kind == "artifact" and event_id is None and media_type is not None:
+        expected_ref = f"artifact:{source_id}#chunk={ordinal}"
+        identity_valid = (
+            len(source_id) == 71
+            and source_id.startswith("sha256:")
+            and all(character in "0123456789abcdef" for character in source_id[7:])
+            and event_type is None
+            and observation_kind is None
+        )
+    elif (
+        source_kind == "observation"
+        and event_id is not None
+        and media_type is None
+        and event_type is not None
+        and observation_kind is not None
+    ):
+        expected_ref = f"observation:{event_id}:{source_id}#chunk={ordinal}"
+        identity_valid = (
+            event_id.startswith("evt_")
+            and len(event_id) <= 132
+            and source_id.startswith("obs_")
+            and len(source_id) <= 132
+        )
+    else:
+        raise RetrievalStorageError("lexical source has an invalid source identity")
+    digest = _stored_utf8(row["content_digest"], "lexical source content digest")
+    if (
+        not identity_valid
+        or source_ref != expected_ref
+        or not (
+            len(digest) == 71
+            and digest.startswith("sha256:")
+            and all(character in "0123456789abcdef" for character in digest[7:])
+        )
+    ):
+        raise RetrievalStorageError("lexical source mapping is not canonical")
+    return LexicalSource(
+        source_ref=source_ref,
+        source_kind=source_kind,
+        source_id=source_id,
+        event_id=event_id,
+        chunk_ordinal=ordinal,
+        content_digest=digest,
+        metadata=SourceMetadata(
+            media_type=media_type,
+            event_type=event_type,
+            observation_kind=observation_kind,
+        ),
+    )
+
+
+def _lexical_matches(
+    connection: sqlite3.Connection,
+    compiled_query: str,
+    filters: RetrievalFilters,
+    limit: int,
+) -> tuple[LexicalMatch, ...]:
+    conditions = ["lexical_fts MATCH ?"]
+    parameters: list[object] = [compiled_query]
+    for column, values in (
+        ("event_type", filters.event_types),
+        ("observation_kind", filters.observation_kinds),
+        ("media_type", filters.media_types),
+    ):
+        if values:
+            placeholders = ",".join("?" for _ in values)
+            conditions.append(f"lexical_sources.{column} IN ({placeholders})")
+            parameters.extend(values)
+    parameters.append(limit)
+    statement = f"""
+        SELECT CAST(lexical_sources.source_ref AS BLOB) AS source_ref,
+               CAST(lexical_sources.source_kind AS BLOB) AS source_kind,
+               CAST(lexical_sources.source_id AS BLOB) AS source_id,
+               CAST(lexical_sources.event_id AS BLOB) AS event_id,
+               lexical_sources.chunk_ordinal,
+               CAST(lexical_sources.content_digest AS BLOB) AS content_digest,
+               CAST(lexical_sources.media_type AS BLOB) AS media_type,
+               CAST(lexical_sources.event_type AS BLOB) AS event_type,
+               CAST(lexical_sources.observation_kind AS BLOB) AS observation_kind,
+               bm25(lexical_fts) AS score
+        FROM lexical_fts
+        JOIN lexical_sources ON lexical_sources.row_id = lexical_fts.rowid
+        WHERE {" AND ".join(conditions)}
+        ORDER BY score,
+                 lexical_sources.source_kind,
+                 coalesce(lexical_sources.event_id, ''),
+                 lexical_sources.source_id,
+                 lexical_sources.chunk_ordinal,
+                 lexical_sources.source_ref
+        LIMIT ?
+    """
+    progress_calls = 0
+
+    def interrupt_expensive_search() -> int:
+        nonlocal progress_calls
+        progress_calls += 1
+        return int(progress_calls > MAX_FTS_PROGRESS_CALLBACKS)
+
+    connection.set_progress_handler(interrupt_expensive_search, FTS_PROGRESS_INTERVAL)
+    try:
+        rows = connection.execute(statement, parameters).fetchall()
+    except sqlite3.OperationalError as error:
+        if "interrupt" in str(error).lower():
+            raise RetrievalResourceLimitError(
+                "lexical search exceeded the SQLite instruction budget"
+            ) from error
+        raise RetrievalStorageError("lexical search failed") from error
+    finally:
+        connection.set_progress_handler(None, 0)
+    return tuple(
+        LexicalMatch(source=_lexical_source_from_row(row), fts5_bm25=float(row["score"]))
+        for row in rows
+    )
+
+
 class SQLiteLedgerRepository:
     """SQLite implementation of the typed ledger repository port."""
 
@@ -983,6 +2007,285 @@ class SQLiteLedgerRepository:
             sorted(f"foreign_key:{row[0]}:{row[1]}:{row[2]}:{row[3]}" for row in foreign_keys)
         )
         return tuple(diagnostics)
+
+    def ledger_revision(self) -> str:
+        """Return the deterministic fingerprint of current logical ledger state."""
+
+        with self._write_lock:
+            self._require_open()
+            transaction_started = False
+            try:
+                if not self._connection.in_transaction:
+                    self._connection.execute("BEGIN")
+                    transaction_started = True
+                revision = _ledger_revision(self._connection)
+                if transaction_started:
+                    self._connection.execute("COMMIT")
+                    transaction_started = False
+                return revision
+            except BaseException:
+                if transaction_started:
+                    self._connection.execute("ROLLBACK")
+                raise
+
+    def evidence_snapshot(self) -> EvidenceSnapshot:
+        """Read bounded canonical artifact and event records at one revision."""
+
+        with self._write_lock:
+            self._require_open()
+            transaction_started = False
+            try:
+                self._connection.execute("BEGIN")
+                transaction_started = True
+                revision = _ledger_revision(self._connection)
+                artifact_summary = self._connection.execute(
+                    "SELECT count(*), coalesce(max(length(CAST(digest AS BLOB))), 0) FROM artifacts"
+                ).fetchone()
+                event_summary = self._connection.execute(
+                    "SELECT count(*), coalesce(max(length(CAST(event_id AS BLOB))), 0) "
+                    "FROM evidence_events"
+                ).fetchone()
+                if artifact_summary is None or event_summary is None:
+                    raise RetrievalStorageError("could not count canonical records")
+                if int(artifact_summary[1]) > 71 or int(event_summary[1]) > 132:
+                    raise RetrievalStorageError("canonical record identity exceeds its bound")
+                artifact_ids = [
+                    str(row[0])
+                    for row in self._connection.execute(
+                        "SELECT digest FROM artifacts ORDER BY digest"
+                    ).fetchall()
+                ]
+                event_ids = [
+                    str(row[0])
+                    for row in self._connection.execute(
+                        "SELECT event_id FROM evidence_events ORDER BY event_id"
+                    ).fetchall()
+                ]
+                artifacts = tuple(
+                    artifact
+                    for digest in artifact_ids
+                    if (artifact := _select_artifact(self._connection, digest)) is not None
+                )
+                events = tuple(
+                    event
+                    for event_id in event_ids
+                    if (event := _select_event(self._connection, event_id)) is not None
+                )
+                if len(artifacts) != len(artifact_ids) or len(events) != len(event_ids):
+                    raise RetrievalStorageError("canonical records changed during snapshot")
+                self._connection.execute("COMMIT")
+                transaction_started = False
+                return EvidenceSnapshot(
+                    ledger_revision=revision,
+                    artifacts=artifacts,
+                    events=events,
+                )
+            except BaseException as error:
+                if transaction_started:
+                    self._connection.execute("ROLLBACK")
+                if isinstance(error, RetrievalError):
+                    raise
+                if isinstance(error, IngestionError):
+                    raise RetrievalStorageError(
+                        "canonical evidence snapshot contains invalid stored data"
+                    ) from error
+                raise RetrievalStorageError(
+                    "could not read a canonical evidence snapshot"
+                ) from error
+
+    def lexical_index_state(self) -> IndexState | None:
+        """Return persisted derived-index state without claiming freshness."""
+
+        with self._write_lock:
+            self._require_open()
+            return _index_state(self._connection)
+
+    def replace_lexical_index(
+        self, entries: Sequence[LexicalIndexEntry], ledger_revision: str
+    ) -> IndexReceipt:
+        """Atomically replace contentless FTS rows for an unchanged source revision."""
+
+        if len(entries) > MAX_INDEX_ENTRIES:
+            raise RetrievalResourceLimitError(
+                f"lexical index has more than {MAX_INDEX_ENTRIES} entries"
+            )
+        ordered = tuple(sorted(entries, key=lambda entry: entry.source.source_ref))
+        if tuple(entries) != ordered:
+            raise RetrievalStorageError("lexical index entries must be in stable source order")
+        references = tuple(entry.source.source_ref for entry in ordered)
+        if len(set(references)) != len(references):
+            raise RetrievalStorageError("lexical index source references must be unique")
+        indexed_bytes = 0
+        for entry in ordered:
+            source = entry.source
+            if source.source_kind == "artifact":
+                expected_ref = f"artifact:{source.source_id}#chunk={source.chunk_ordinal}"
+                metadata_valid = (
+                    source.event_id is None
+                    and source.metadata.media_type is not None
+                    and source.metadata.event_type is None
+                    and source.metadata.observation_kind is None
+                )
+            else:
+                expected_ref = (
+                    f"observation:{source.event_id}:{source.source_id}#chunk={source.chunk_ordinal}"
+                )
+                metadata_valid = (
+                    source.event_id is not None
+                    and source.metadata.media_type is None
+                    and source.metadata.event_type is not None
+                    and source.metadata.observation_kind is not None
+                )
+            if source.chunk_ordinal < 0 or source.source_ref != expected_ref or not metadata_valid:
+                raise RetrievalStorageError(
+                    f"lexical source identity is not canonical: {source.source_ref}"
+                )
+            try:
+                indexed_bytes += len(entry.content.encode("utf-8"))
+            except UnicodeEncodeError as error:
+                raise RetrievalStorageError("lexical index content is not valid UTF-8") from error
+            if indexed_bytes > MAX_INDEX_TEXT_BYTES:
+                raise RetrievalResourceLimitError(
+                    f"lexical source text exceeds {MAX_INDEX_TEXT_BYTES} UTF-8 bytes"
+                )
+            if (
+                not entry.content.strip()
+                or content_digest(entry.content) != entry.source.content_digest
+            ):
+                raise RetrievalStorageError(
+                    f"lexical source content digest mismatch: {entry.source.source_ref}"
+                )
+        fingerprint = build_index_fingerprint(ledger_revision, ordered)
+        fts_state_fingerprint = _expected_fts_state_fingerprint(ordered)
+        receipt = IndexReceipt(
+            ledger_revision=ledger_revision,
+            entry_count=len(ordered),
+            index_fingerprint=fingerprint,
+        )
+        with self._write_lock:
+            self._require_open()
+            transaction_started = False
+            try:
+                self._connection.execute("BEGIN IMMEDIATE")
+                transaction_started = True
+                current_revision = _ledger_revision(self._connection)
+                if current_revision != ledger_revision:
+                    raise RetrievalRevisionMismatchError(
+                        "ledger changed while the lexical index was being prepared"
+                    )
+                self._connection.execute(
+                    "INSERT INTO lexical_fts(lexical_fts) VALUES ('delete-all')"
+                )
+                self._connection.execute("DELETE FROM lexical_sources")
+                for row_id, entry in enumerate(ordered, start=1):
+                    source = entry.source
+                    self._connection.execute(
+                        """
+                        INSERT INTO lexical_sources(
+                            row_id, source_ref, source_kind, source_id, event_id,
+                            chunk_ordinal, content_digest, media_type, event_type,
+                            observation_kind
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            row_id,
+                            source.source_ref,
+                            source.source_kind,
+                            source.source_id,
+                            source.event_id,
+                            source.chunk_ordinal,
+                            source.content_digest,
+                            source.metadata.media_type,
+                            source.metadata.event_type,
+                            source.metadata.observation_kind,
+                        ),
+                    )
+                    self._connection.execute(
+                        "INSERT INTO lexical_fts(rowid, content) VALUES (?, ?)",
+                        (row_id, entry.content),
+                    )
+                self._connection.execute(
+                    "INSERT INTO lexical_fts(lexical_fts) VALUES ('integrity-check')"
+                )
+                self._connection.execute(
+                    """
+                    INSERT INTO lexical_index_state(
+                        singleton, ledger_revision, entry_count, index_fingerprint,
+                        fts_state_fingerprint
+                    ) VALUES (1, ?, ?, ?, ?)
+                    ON CONFLICT(singleton) DO UPDATE SET
+                        ledger_revision = excluded.ledger_revision,
+                        entry_count = excluded.entry_count,
+                        index_fingerprint = excluded.index_fingerprint,
+                        fts_state_fingerprint = excluded.fts_state_fingerprint
+                    """,
+                    (ledger_revision, len(ordered), fingerprint, fts_state_fingerprint),
+                )
+                self._connection.execute("COMMIT")
+                transaction_started = False
+                return receipt
+            except BaseException as error:
+                if transaction_started:
+                    self._connection.execute("ROLLBACK")
+                if isinstance(error, RetrievalError):
+                    raise
+                raise RetrievalStorageError("could not atomically rebuild lexical index") from error
+
+    def retrieve_records(
+        self, request: RetrievalRequest, compiled_query: str | None
+    ) -> tuple[str, tuple[ExactRecord, ...], tuple[LexicalMatch, ...]]:
+        """Execute exact then lexical selection in one consistent read transaction."""
+
+        if not isinstance(request, RetrievalRequest):
+            raise TypeError("request must be a RetrievalRequest")
+        with self._write_lock:
+            self._require_open()
+            transaction_started = False
+            try:
+                self._connection.execute("BEGIN")
+                transaction_started = True
+                revision = _ledger_revision(self._connection)
+                if request.ledger_revision is not None and request.ledger_revision != revision:
+                    raise RetrievalRevisionMismatchError(
+                        f"requested ledger revision {request.ledger_revision} "
+                        f"is not current {revision}"
+                    )
+                exact = tuple(
+                    record
+                    for selector in request.exact
+                    if (record := _exact_record(self._connection, selector, request.filters))
+                    is not None
+                )
+                lexical: tuple[LexicalMatch, ...] = ()
+                if request.lexical is not None:
+                    if compiled_query is None:
+                        raise RetrievalStorageError(
+                            "validated lexical request has no compiled query"
+                        )
+                    state = _validated_index_state(self._connection)
+                    if state is None:
+                        raise StaleIndexError("lexical index has not been built for this ledger")
+                    if state.ledger_revision != revision:
+                        raise StaleIndexError(
+                            f"lexical index covers {state.ledger_revision}, "
+                            f"current ledger is {revision}"
+                        )
+                    lexical = _lexical_matches(
+                        self._connection, compiled_query, request.filters, request.limit
+                    )
+                self._connection.execute("COMMIT")
+                transaction_started = False
+                return revision, exact, lexical
+            except BaseException as error:
+                if transaction_started:
+                    self._connection.execute("ROLLBACK")
+                if isinstance(error, RetrievalError):
+                    raise
+                if isinstance(error, IngestionError):
+                    raise RetrievalStorageError(
+                        "retrieval encountered invalid stored canonical data"
+                    ) from error
+                raise RetrievalStorageError("could not execute retrieval") from error
 
     def read_artifact(self, digest: str) -> ArtifactRecord | None:
         """Return canonical artifact metadata without reading raw bytes."""
@@ -1199,6 +2502,7 @@ class SQLiteLedgerRepository:
             """
             SELECT name FROM sqlite_schema
             WHERE type = 'table' AND name NOT LIKE 'sqlite_%'
+              AND (name = 'lexical_fts' OR name NOT GLOB 'lexical_fts_*')
             ORDER BY name
             """
         ).fetchall()

@@ -41,7 +41,10 @@ def test_embedded_sdk_exports_only_implemented_boundaries(tmp_path: Path) -> Non
         "EvaluationTask",
         "EvidenceEventRecord",
         "EventSource",
+        "ExactSelector",
         "FilesystemArtifactStore",
+        "IndexReceipt",
+        "IndexState",
         "IngestReceipt",
         "IngestionConflictError",
         "IngestionError",
@@ -52,20 +55,38 @@ def test_embedded_sdk_exports_only_implemented_boundaries(tmp_path: Path) -> Non
         "Ledger",
         "LedgerRepository",
         "LedgerSettings",
+        "LexicalClause",
         "MeasuredCaseResult",
         "MissingReferenceError",
         "ObservationRecord",
+        "ProjectionError",
+        "ProjectionOutputError",
+        "ProjectionOutputExistsError",
+        "ProjectionReceipt",
+        "ProjectionValidationError",
         "ReportProvenance",
+        "RetrievalError",
+        "RetrievalFilters",
+        "RetrievalHit",
+        "RetrievalRequest",
+        "RetrievalResourceLimitError",
+        "RetrievalResult",
+        "RetrievalRevisionMismatchError",
+        "RetrievalStorageError",
+        "RetrievalValidationError",
+        "StaleIndexError",
         "StoredArtifact",
         "UnsafeArtifactPathError",
         "UnsupportedSchemaVersionError",
         "UnsupportedStorageEncodingError",
         "__version__",
         "build_evaluation_report",
+        "compile_lexical_query",
         "digest_bytes",
         "evaluate_corpus",
         "load_evaluation_corpus",
         "parse_evaluation_report",
+        "parse_retrieval_request",
         "project_status",
         "run_evaluation_adapter",
         "validate_artifact_digest",
@@ -75,11 +96,14 @@ def test_embedded_sdk_exports_only_implemented_boundaries(tmp_path: Path) -> Non
     assert not hasattr(praxisledger, "ingest")
 
     with praxisledger.Ledger.open(tmp_path / "ledger") as ledger:
-        assert ledger.schema_version == 3
+        assert ledger.schema_version == 4
         assert ledger.integrity_check() == ("ok",)
         assert ledger.artifact_root.name == "artifacts"
         assert callable(ledger.ingest_artifact)
         assert callable(ledger.ingest_event)
+        assert callable(ledger.rebuild_index)
+        assert callable(ledger.retrieve)
+        assert callable(ledger.project_markdown)
 
     with praxisledger.FilesystemArtifactStore.open(tmp_path / "artifacts") as store:
         assert _round_trip_artifact(store, b"public artifact") == b"public artifact"
@@ -89,13 +113,13 @@ def test_embedded_sdk_exports_only_implemented_boundaries(tmp_path: Path) -> Non
     assert len(corpus.cases) == 8
 
 
-def test_bootstrap_status_remains_truthful_after_storage_foundation() -> None:
+def test_mvp_status_reports_only_completed_end_to_end_capabilities() -> None:
     status = praxisledger.project_status()
-    assert status["milestone"] == "bootstrap"
-    assert "sqlite-ledger" in status["planned"]
-    assert "sqlite-ledger" not in status["implemented"]
-    assert "artifact-ingestion" in status["planned"]
-    assert "lexical-retrieval" in status["planned"]
+    assert status["milestone"] == "mvp"
+    assert "sqlite-ledger" in status["implemented"]
+    assert "artifact-ingestion" in status["implemented"]
+    assert "lexical-retrieval" in status["implemented"]
+    assert "markdown-projection" in status["implemented"]
     assert "temporal-graph" in status["planned"]
 
 

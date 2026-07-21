@@ -1,0 +1,9 @@
+{
+  "schema_version": "praxisledger.projection_result/v1",
+  "ok": true,
+  "projection_kind": "markdown",
+  "ledger_revision": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+  "output_path": "/tmp/praxisledger-evidence.md",
+  "byte_size": 512,
+  "projection_fingerprint": "sha256:5555555555555555555555555555555555555555555555555555555555555555"
+}

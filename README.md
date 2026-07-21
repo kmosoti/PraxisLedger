@@ -3,9 +3,10 @@
 PraxisLedger is a local-first evidence ledger for building temporal capability graphs and
 answering questions without losing the observations that support an answer.
 
-> **Status: Bootstrap.** The repository currently ships versioned contracts, an installable Python
-> package, and contract-inspection commands. SQLite storage, artifact ingestion, retrieval,
-> reasoning, and projections are roadmap work and are not implemented yet.
+> **Status: MVP.** The embedded Python SDK and deterministic CLI now provide a hardened SQLite
+> ledger, immutable filesystem artifact storage, transactional artifact/event ingestion, exact and
+> FTS5 retrieval, and a revision-bound Markdown evidence projection. Temporal graph traversal,
+> reasoning, vectors, daemon transports, and integrations are not implemented yet.
 
 ## Why this exists
 
@@ -25,28 +26,59 @@ The authoritative product boundary is an embedded Python SDK plus a deterministi
 daemon, HTTP/MCP transports, vector retrieval, Rust accelerators, and cross-repository adapters are
 later delivery choices, not bootstrap dependencies.
 
-## Try the current surface
+## Run the end-to-end path
 
 Prerequisites: Python 3.14 and [uv](https://docs.astral.sh/uv/).
 
+The checked-in fixtures need no credentials or network access:
+
 ```bash
 uv sync --locked --all-groups
-uv run praxisledger status
-uv run praxisledger schemas list
-uv run praxisledger schemas show evidence_event
+
+APP_DIR="$(mktemp -d)/praxisledger"
+uv run praxisledger ingest artifact \
+  --application-directory "$APP_DIR" \
+  --document fixtures/ingestion/artifact-v1.json \
+  --content fixtures/ingestion/artifact-v1.txt
+uv run praxisledger ingest event \
+  --application-directory "$APP_DIR" \
+  --document fixtures/ingestion/evidence-event-v1.json
+
+INDEX_RESULT="$(uv run praxisledger index rebuild --application-directory "$APP_DIR")"
+printf '%s\n' "$INDEX_RESULT"
+uv run praxisledger retrieve \
+  --application-directory "$APP_DIR" \
+  --request fixtures/retrieval/lexical-request-v1.json
+
+LEDGER_REVISION="$(printf '%s' "$INDEX_RESULT" | \
+  uv run python -c 'import json,sys; print(json.load(sys.stdin)["ledger_revision"])')"
+uv run praxisledger project markdown \
+  --application-directory "$APP_DIR" \
+  --ledger-revision "$LEDGER_REVISION" \
+  --output "$APP_DIR/evidence.md"
 ```
 
-`status` is JSON-first and intentionally reports the missing runtime capabilities:
+Commands emit one compact, versioned JSON object by default. The retrieval result includes stable
+source references, stage provenance, named scores, and a content-derived fingerprint. For example,
+the fixture phrase resolves to the observation that contains it:
 
 ```json
-{"implemented":["contract-inspection","versioned-contracts"],"milestone":"bootstrap","planned":["artifact-ingestion","sqlite-ledger","lexical-retrieval","temporal-graph","evidence-bound-reasoning","markdown-okf-projections"],"project":"PraxisLedger","schema_version":"praxisledger.project-status/v1","version":"0.1.0.dev0"}
+{"source":{"event_id":"evt_ingestion_fixture","id":"obs_second_lexically","kind":"observation"},"source_ref":"observation:evt_ingestion_fixture:obs_second_lexically#chunk=0","stages":["lexical"]}
 ```
 
-For a human-readable status:
+That abbreviated example shows the important fields, not the full result envelope. Use explicit
+text output when desired:
 
 ```bash
 uv run praxisledger status --format text
+uv run praxisledger retrieve \
+  --application-directory "$APP_DIR" \
+  --request fixtures/retrieval/exact-request-v1.json \
+  --format text
 ```
+
+Inspect all bundled public schemas with `uv run praxisledger schemas list`, or print one with
+`uv run praxisledger schemas show retrieval_request`.
 
 ## Architecture
 
@@ -60,20 +92,21 @@ flowchart LR
     n_answer --> n_output["Markdown / OKF projection"]
 ```
 
-The first runtime milestone will use SQLite and FTS5 with a filesystem content-addressed store.
-Claims remain derived, confidence-bearing, temporal, and linked to evidence. See
+The MVP uses SQLite and built-in FTS5 with a filesystem content-addressed store. Canonical evidence
+defines the ledger revision; the lexical index and Markdown are reproducible projections. Claims
+remain derived, confidence-bearing, temporal, and linked to evidence. See
 [architecture](docs/architecture.md) and the [decision records](docs/decisions/README.md).
 
 ## Repository map
 
 - [`schemas/`](schemas/) — canonical JSON Schema 2020-12 contracts
 - [`fixtures/contracts/`](fixtures/contracts/) — valid and invalid contract examples
-- [`src/praxisledger/`](src/praxisledger/) — installable bootstrap package and CLI
+- [`src/praxisledger/`](src/praxisledger/) — installable SDK, storage adapters, and CLI
 - [`tests/`](tests/) — unit and contract checks
 - [`docs/`](docs/) — charter, thesis, architecture, specifications, security, and evaluation
 - [`CONTRIBUTING.md`](CONTRIBUTING.md) — local workflow and acceptance gates
 
-The project deliberately does not contain empty service, Rust, adapter, projection, or release
+The project deliberately does not contain empty service, Rust, integration, or release
 trees. Those paths should appear only when a milestone owns working behavior in them.
 
 ## Development gate

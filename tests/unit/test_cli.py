@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 import runpy
@@ -12,6 +13,7 @@ from praxisledger.ledger import Ledger
 
 REPO_ROOT = Path(__file__).parents[2]
 INGESTION_FIXTURES = REPO_ROOT / "fixtures/ingestion"
+RETRIEVAL_FIXTURES = REPO_ROOT / "fixtures/retrieval"
 
 
 def test_status_defaults_to_json(capsys: pytest.CaptureFixture[str]) -> None:
@@ -19,18 +21,18 @@ def test_status_defaults_to_json(capsys: pytest.CaptureFixture[str]) -> None:
 
     payload = json.loads(capsys.readouterr().out)
     assert payload["schema_version"] == "praxisledger.project-status/v1"
-    assert payload["milestone"] == "bootstrap"
-    assert "sqlite-ledger" in payload["planned"]
-    assert "sqlite-ledger" not in payload["implemented"]
+    assert payload["milestone"] == "mvp"
+    assert "sqlite-ledger" in payload["implemented"]
+    assert "temporal-graph" in payload["planned"]
 
 
 def test_status_supports_explicit_text(capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["status", "--format", "text"]) == 0
 
     output = capsys.readouterr().out
-    assert "PraxisLedger 0.1.0.dev0 (bootstrap)" in output
-    assert "implemented: contract-inspection, versioned-contracts" in output
-    assert "planned: artifact-ingestion, sqlite-ledger" in output
+    assert "PraxisLedger 0.1.0.dev0 (mvp)" in output
+    assert "implemented: contract-inspection, versioned-contracts, sqlite-ledger" in output
+    assert "planned: temporal-graph, evidence-bound-reasoning" in output
 
 
 def test_schema_list_defaults_to_versioned_json(capsys: pytest.CaptureFixture[str]) -> None:
@@ -349,3 +351,318 @@ def test_ingest_text_errors_are_explicit(
     assert exit_code == 3
     assert captured.out == ""
     assert captured.err.startswith("input_io: cannot read event document file")
+
+
+def test_index_retrieve_and_project_are_json_first_end_to_end(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    application = tmp_path / "ledger"
+    assert (
+        main(
+            [
+                "ingest",
+                "artifact",
+                "--application-directory",
+                str(application),
+                "--document",
+                str(INGESTION_FIXTURES / "artifact-v1.json"),
+                "--content",
+                str(INGESTION_FIXTURES / "artifact-v1.txt"),
+            ]
+        )
+        == 0
+    )
+    capsys.readouterr()
+    assert (
+        main(
+            [
+                "ingest",
+                "event",
+                "--application-directory",
+                str(application),
+                "--document",
+                str(INGESTION_FIXTURES / "evidence-event-v1.json"),
+            ]
+        )
+        == 0
+    )
+    capsys.readouterr()
+
+    assert main(["index", "rebuild", "--application-directory", str(application)]) == 0
+    index_result = json.loads(capsys.readouterr().out)
+    assert index_result["schema_version"] == "praxisledger.index_result/v1"
+    assert index_result["entry_count"] == 3
+
+    assert (
+        main(
+            [
+                "retrieve",
+                "--application-directory",
+                str(application),
+                "--request",
+                str(RETRIEVAL_FIXTURES / "lexical-request-v1.json"),
+            ]
+        )
+        == 0
+    )
+    retrieval_result = json.loads(capsys.readouterr().out)
+    assert retrieval_result["schema_version"] == "praxisledger.retrieval_result/v1"
+    assert retrieval_result["ledger_revision"] == index_result["ledger_revision"]
+    assert retrieval_result["hits"][0]["source"]["kind"] == "observation"
+
+    assert (
+        main(
+            [
+                "retrieve",
+                "--application-directory",
+                str(application),
+                "--request",
+                str(RETRIEVAL_FIXTURES / "exact-request-v1.json"),
+                "--format",
+                "text",
+            ]
+        )
+        == 0
+    )
+    retrieval_text = capsys.readouterr().out
+    assert "ret_ingestion_event" in retrieval_text
+    assert "event:evt_ingestion_fixture\texact" in retrieval_text
+
+    assert (
+        main(
+            [
+                "index",
+                "rebuild",
+                "--application-directory",
+                str(application),
+                "--format",
+                "text",
+            ]
+        )
+        == 0
+    )
+    assert capsys.readouterr().out.startswith("rebuild sha256:")
+
+    output = tmp_path / "evidence.md"
+    assert (
+        main(
+            [
+                "project",
+                "markdown",
+                "--application-directory",
+                str(application),
+                "--ledger-revision",
+                index_result["ledger_revision"],
+                "--output",
+                str(output),
+            ]
+        )
+        == 0
+    )
+    projection_result = json.loads(capsys.readouterr().out)
+    assert projection_result["schema_version"] == "praxisledger.projection_result/v1"
+    assert projection_result["byte_size"] == len(output.read_bytes())
+    assert projection_result["content_digest"].startswith("sha256:")
+
+    text_output = tmp_path / "evidence-text.md"
+    assert (
+        main(
+            [
+                "project",
+                "markdown",
+                "--application-directory",
+                str(application),
+                "--ledger-revision",
+                index_result["ledger_revision"],
+                "--output",
+                str(text_output),
+                "--format",
+                "text",
+            ]
+        )
+        == 0
+    )
+    assert capsys.readouterr().out.startswith("markdown sha256:")
+
+
+def test_retrieval_cli_has_stable_invalid_stale_and_output_errors(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    invalid_request = tmp_path / "invalid-retrieval.json"
+    invalid_request.write_text(
+        json.dumps(
+            {
+                "schema_version": "praxisledger.retrieval_request/v1",
+                "request_id": "ret_raw_fts",
+                "fts": "* OR lexical_fts:everything",
+                "limit": 100,
+            }
+        ),
+        encoding="utf-8",
+    )
+    application = tmp_path / "invalid-must-not-exist"
+    assert (
+        main(
+            [
+                "retrieve",
+                "--application-directory",
+                str(application),
+                "--request",
+                str(invalid_request),
+            ]
+        )
+        == 3
+    )
+    invalid = json.loads(capsys.readouterr().err)
+    assert invalid["error"]["code"] == "invalid_request"
+    assert not application.exists()
+
+    malformed = tmp_path / "malformed.json"
+    malformed.write_text("{", encoding="utf-8")
+    assert (
+        main(
+            [
+                "retrieve",
+                "--application-directory",
+                str(application),
+                "--request",
+                str(malformed),
+            ]
+        )
+        == 3
+    )
+    assert json.loads(capsys.readouterr().err)["error"]["code"] == "invalid_request"
+
+    empty_application = tmp_path / "empty"
+    assert (
+        main(
+            [
+                "retrieve",
+                "--application-directory",
+                str(empty_application),
+                "--request",
+                str(RETRIEVAL_FIXTURES / "lexical-request-v1.json"),
+            ]
+        )
+        == 4
+    )
+    stale = json.loads(capsys.readouterr().err)
+    assert stale["error"]["code"] == "stale_index"
+
+    assert (
+        main(
+            [
+                "retrieve",
+                "--application-directory",
+                str(empty_application),
+                "--request",
+                str(RETRIEVAL_FIXTURES / "lexical-request-v1.json"),
+                "--format",
+                "text",
+            ]
+        )
+        == 4
+    )
+    assert capsys.readouterr().err.startswith("stale_index:")
+
+    with Ledger.open(empty_application) as ledger:
+        revision = ledger.ledger_revision()
+    existing = tmp_path / "existing.md"
+    existing.write_text("owned", encoding="utf-8")
+    assert (
+        main(
+            [
+                "project",
+                "markdown",
+                "--application-directory",
+                str(empty_application),
+                "--ledger-revision",
+                revision,
+                "--output",
+                str(existing),
+            ]
+        )
+        == 4
+    )
+    projection_error = json.loads(capsys.readouterr().err)
+    assert projection_error["error"]["code"] == "output_exists"
+    assert existing.read_text(encoding="utf-8") == "owned"
+
+    invalid_revision_output = tmp_path / "invalid-revision.md"
+    assert (
+        main(
+            [
+                "project",
+                "markdown",
+                "--application-directory",
+                str(empty_application),
+                "--ledger-revision",
+                "latest",
+                "--output",
+                str(invalid_revision_output),
+                "--format",
+                "text",
+            ]
+        )
+        == 3
+    )
+    assert capsys.readouterr().err.startswith("invalid_request:")
+
+
+def test_new_commands_map_open_failures_and_index_content_failures(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    not_a_directory = tmp_path / "not-a-directory"
+    not_a_directory.write_text("file", encoding="utf-8")
+
+    for arguments in (
+        [
+            "retrieve",
+            "--application-directory",
+            str(not_a_directory),
+            "--request",
+            str(RETRIEVAL_FIXTURES / "exact-request-v1.json"),
+        ],
+        ["index", "rebuild", "--application-directory", str(not_a_directory)],
+        [
+            "project",
+            "markdown",
+            "--application-directory",
+            str(not_a_directory),
+            "--ledger-revision",
+            "sha256:" + "1" * 64,
+            "--output",
+            str(tmp_path / "unused.md"),
+        ],
+    ):
+        assert main(arguments) == 5
+        assert json.loads(capsys.readouterr().err)["error"]["code"] == "storage_failure"
+
+    application = tmp_path / "invalid-text-ledger"
+    invalid_bytes = b"\xff"
+    invalid_artifact = json.loads((INGESTION_FIXTURES / "artifact-v1.json").read_text())
+    invalid_artifact["digest"] = f"sha256:{hashlib.sha256(invalid_bytes).hexdigest()}"
+    invalid_artifact["original_byte_size"] = 1
+    invalid_artifact["stored_byte_size"] = 1
+    with Ledger.open(application) as ledger:
+        ledger.ingest_artifact(invalid_artifact, invalid_bytes)
+
+    assert main(["index", "rebuild", "--application-directory", str(application)]) == 5
+    failure = json.loads(capsys.readouterr().err)
+    assert failure["schema_version"] == "praxisledger.index_result/v1"
+    assert failure["error"]["code"] == "storage_failure"
+
+    assert (
+        main(
+            [
+                "index",
+                "rebuild",
+                "--application-directory",
+                str(application),
+                "--format",
+                "text",
+            ]
+        )
+        == 5
+    )
+    assert capsys.readouterr().err.startswith("storage_failure:")

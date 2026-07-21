@@ -1,4 +1,4 @@
-"""Truthful project-status reporting for the Bootstrap milestone."""
+"""Truthful project-status reporting for the MVP milestone."""
 
 from typing import Final, TypedDict
 
@@ -19,25 +19,32 @@ class ProjectStatus(TypedDict):
 _IMPLEMENTED: Final[tuple[str, ...]] = (
     "contract-inspection",
     "versioned-contracts",
+    "sqlite-ledger",
+    "content-addressed-artifacts",
+    "artifact-ingestion",
+    "evidence-event-ingestion",
+    "exact-retrieval",
+    "lexical-retrieval",
+    "markdown-projection",
 )
 _PLANNED: Final[tuple[str, ...]] = (
-    "artifact-ingestion",
-    "sqlite-ledger",
-    "lexical-retrieval",
     "temporal-graph",
     "evidence-bound-reasoning",
-    "markdown-okf-projections",
+    "okf-compatible-projection",
+    "vector-fallback",
+    "daemon-transports",
+    "integrations",
 )
 
 
 def project_status() -> ProjectStatus:
-    """Return status without claiming post-Bootstrap capabilities."""
+    """Return status without claiming post-MVP capabilities."""
 
     return {
         "schema_version": "praxisledger.project-status/v1",
         "project": "PraxisLedger",
         "version": VERSION,
-        "milestone": "bootstrap",
+        "milestone": "mvp",
         "implemented": list(_IMPLEMENTED),
         "planned": list(_PLANNED),
     }

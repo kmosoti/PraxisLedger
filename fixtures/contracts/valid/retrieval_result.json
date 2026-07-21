@@ -1,0 +1,27 @@
+{
+  "schema_version": "praxisledger.retrieval_result/v1",
+  "ok": true,
+  "request_id": "ret_bootstrap_evidence",
+  "ledger_revision": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+  "hits": [
+    {
+      "rank": 1,
+      "source_ref": "observation:evt_ingestion_fixture:obs_second_lexically",
+      "source": {
+        "kind": "observation",
+        "id": "obs_second_lexically",
+        "event_id": "evt_ingestion_fixture"
+      },
+      "chunk_ordinal": null,
+      "content": "Immutable evidence remains authoritative.",
+      "citations": ["observation:evt_ingestion_fixture:obs_second_lexically"],
+      "stages": ["exact"],
+      "signals": {"exact_match": 1.0},
+      "source_metadata": {
+        "event_type": "test.ingestion",
+        "observation_kind": "capability.statement"
+      }
+    }
+  ],
+  "result_fingerprint": "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+}

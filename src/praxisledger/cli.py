@@ -1,4 +1,4 @@
-"""Deterministic Bootstrap CLI."""
+"""Deterministic local-first PraxisLedger CLI."""
 
 from __future__ import annotations
 
@@ -28,6 +28,21 @@ from praxisledger.ingestion import (
     validate_event_document,
 )
 from praxisledger.ledger import Ledger
+from praxisledger.markdown_projection import (
+    ProjectionError,
+    ProjectionReceipt,
+    projection_failure_document,
+)
+from praxisledger.retrieval import (
+    IndexReceipt,
+    RetrievalError,
+    RetrievalResult,
+    RetrievalStorageError,
+    RetrievalValidationError,
+    index_failure_document,
+    parse_retrieval_request,
+    retrieval_failure_document,
+)
 from praxisledger.status import project_status
 
 
@@ -166,12 +181,128 @@ def _add_ingest_output_format(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def _add_output_format(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--format",
+        dest="output_format",
+        choices=("json", "text"),
+        default="json",
+        help="Output format (default: json).",
+    )
+
+
+def _retrieve(args: argparse.Namespace) -> int:
+    request_id: str | None = None
+    try:
+        try:
+            raw_document = _read_bounded(args.request, MAX_JSON_DOCUMENT_BYTES, "retrieval request")
+            document = parse_json_document(raw_document, source="retrieval request")
+        except IngestionError as error:
+            raise RetrievalValidationError(str(error)) from error
+        candidate_id = document.get("request_id")
+        request_id = candidate_id if isinstance(candidate_id, str) else None
+        request = parse_retrieval_request(document)
+        with Ledger.open(args.application_directory) as ledger:
+            result = ledger.retrieve(request)
+    except RetrievalError as error:
+        if args.output_format == "json":
+            _emit_json(retrieval_failure_document(error, request_id=request_id), stream=sys.stderr)
+        else:
+            print(f"{error.code}: {error}", file=sys.stderr)
+        return error.exit_code
+    except (OSError, RuntimeError, ValueError) as error:
+        failure = RetrievalStorageError(f"could not open or use the local ledger: {error}")
+        if args.output_format == "json":
+            _emit_json(
+                retrieval_failure_document(failure, request_id=request_id), stream=sys.stderr
+            )
+        else:
+            print(f"{failure.code}: {failure}", file=sys.stderr)
+        return failure.exit_code
+    return _emit_retrieval_success(result, args.output_format)
+
+
+def _emit_retrieval_success(result: RetrievalResult, output_format: str) -> int:
+    if output_format == "json":
+        _emit_json(result.as_dict())
+    else:
+        print(
+            f"{result.request_id} {result.ledger_revision} "
+            f"{len(result.hits)} hits {result.result_fingerprint}"
+        )
+        for hit in result.hits:
+            print(f"{hit.rank}\t{hit.source_ref}\t{','.join(hit.stages)}")
+    return 0
+
+
+def _index_rebuild(args: argparse.Namespace) -> int:
+    try:
+        with Ledger.open(args.application_directory) as ledger:
+            receipt = ledger.rebuild_index()
+    except RetrievalError as error:
+        if args.output_format == "json":
+            _emit_json(index_failure_document(error), stream=sys.stderr)
+        else:
+            print(f"{error.code}: {error}", file=sys.stderr)
+        return error.exit_code
+    except (OSError, RuntimeError, ValueError) as error:
+        failure = RetrievalStorageError(f"could not open or use the local ledger: {error}")
+        if args.output_format == "json":
+            _emit_json(index_failure_document(failure), stream=sys.stderr)
+        else:
+            print(f"{failure.code}: {failure}", file=sys.stderr)
+        return failure.exit_code
+    return _emit_index_success(receipt, args.output_format)
+
+
+def _emit_index_success(receipt: IndexReceipt, output_format: str) -> int:
+    if output_format == "json":
+        _emit_json(receipt.as_dict())
+    else:
+        print(
+            f"rebuild {receipt.ledger_revision} {receipt.entry_count} entries "
+            f"{receipt.index_fingerprint}"
+        )
+    return 0
+
+
+def _project_markdown(args: argparse.Namespace) -> int:
+    try:
+        with Ledger.open(args.application_directory) as ledger:
+            receipt = ledger.project_markdown(args.ledger_revision, args.output)
+    except (ProjectionError, RetrievalError) as error:
+        if args.output_format == "json":
+            _emit_json(projection_failure_document(error), stream=sys.stderr)
+        else:
+            print(f"{error.code}: {error}", file=sys.stderr)
+        return error.exit_code
+    except (OSError, RuntimeError, ValueError) as error:
+        failure = ProjectionError(f"could not open or use the local ledger: {error}")
+        if args.output_format == "json":
+            _emit_json(projection_failure_document(failure), stream=sys.stderr)
+        else:
+            print(f"{failure.code}: {failure}", file=sys.stderr)
+        return failure.exit_code
+    return _emit_projection_success(receipt, args.output_format)
+
+
+def _emit_projection_success(receipt: ProjectionReceipt, output_format: str) -> int:
+    if output_format == "json":
+        _emit_json(receipt.as_dict())
+    else:
+        print(
+            f"markdown {receipt.ledger_revision} {receipt.byte_size} bytes "
+            f"{receipt.content_digest} {receipt.output_path}"
+        )
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Create the CLI parser without side effects."""
 
     parser = argparse.ArgumentParser(
         prog="praxisledger",
-        description="Use the local PraxisLedger SDK and inspect its Bootstrap contracts.",
+        description="Use the local PraxisLedger SDK and inspect its versioned contracts.",
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {VERSION}")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -222,6 +353,40 @@ def build_parser() -> argparse.ArgumentParser:
     event.add_argument("--document", required=True, help="Evidence-event-v1 JSON document path.")
     _add_ingest_output_format(event)
     event.set_defaults(handler=_ingest_event)
+
+    retrieve = commands.add_parser("retrieve", help="Retrieve exact and lexical evidence.")
+    retrieve.add_argument(
+        "--application-directory", required=True, help="Local ledger application directory."
+    )
+    retrieve.add_argument(
+        "--request", required=True, help="Retrieval-request-v1 JSON document path."
+    )
+    _add_output_format(retrieve)
+    retrieve.set_defaults(handler=_retrieve)
+
+    index = commands.add_parser("index", help="Manage rebuildable derived indexes.")
+    index_commands = index.add_subparsers(dest="index_command", required=True)
+    rebuild = index_commands.add_parser("rebuild", help="Rebuild the complete FTS5 index.")
+    rebuild.add_argument(
+        "--application-directory", required=True, help="Local ledger application directory."
+    )
+    _add_output_format(rebuild)
+    rebuild.set_defaults(handler=_index_rebuild)
+
+    project = commands.add_parser("project", help="Create deterministic evidence projections.")
+    project_commands = project.add_subparsers(dest="project_command", required=True)
+    markdown = project_commands.add_parser(
+        "markdown", help="Create a revision-bound Markdown projection."
+    )
+    markdown.add_argument(
+        "--application-directory", required=True, help="Local ledger application directory."
+    )
+    markdown.add_argument(
+        "--ledger-revision", required=True, help="Current sha256 ledger revision."
+    )
+    markdown.add_argument("--output", required=True, help="New Markdown output path.")
+    _add_output_format(markdown)
+    markdown.set_defaults(handler=_project_markdown)
 
     return parser
 

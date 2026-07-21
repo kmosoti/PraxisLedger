@@ -17,8 +17,12 @@ SCHEMA_NAMES: Final[tuple[str, ...]] = (
     "evaluation_report",
     "evidence_event",
     "graph_edge",
+    "index_result",
     "ingest_result",
+    "projection_result",
     "query",
+    "retrieval_request",
+    "retrieval_result",
 )
 
 

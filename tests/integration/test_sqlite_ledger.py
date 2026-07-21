@@ -13,6 +13,8 @@ import praxisledger.sqlite_ledger as sqlite_ledger
 from praxisledger.ledger import Ledger
 from praxisledger.sqlite_ledger import (
     CURRENT_SCHEMA_VERSION,
+    MAX_SQLITE_SQL_BYTES,
+    MAX_SQLITE_VALUE_BYTES,
     Migration,
     MigrationError,
     SQLiteLedgerRepository,
@@ -39,6 +41,9 @@ EXPECTED_TABLES = (
     "evidence_events",
     "evidence_links",
     "graph_edges",
+    "lexical_fts",
+    "lexical_index_state",
+    "lexical_sources",
     "observation_entities",
     "observations",
     "projection_metadata",
@@ -68,6 +73,14 @@ def test_public_open_creates_hardened_current_store(tmp_path: Path) -> None:
         repository = ledger.repository
         assert isinstance(repository, SQLiteLedgerRepository)
         assert repository.table_names() == EXPECTED_TABLES
+        assert (
+            repository._connection.getlimit(sqlite3.SQLITE_LIMIT_LENGTH) == MAX_SQLITE_VALUE_BYTES
+        )
+        assert (
+            repository._connection.getlimit(sqlite3.SQLITE_LIMIT_SQL_LENGTH) == MAX_SQLITE_SQL_BYTES
+        )
+        assert repository._connection.getlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER) == 1_000
+        assert repository._connection.getlimit(sqlite3.SQLITE_LIMIT_ATTACHED) == 0
         assert not hasattr(ledger, "execute")
 
     assert application_directory.stat().st_mode & 0o777 == 0o700
@@ -97,6 +110,7 @@ def test_reopen_is_idempotent_and_schema_fingerprint_is_reproducible(tmp_path: P
         (1, "canonical_evidence"),
         (2, "derived_projections"),
         (3, "observation_order"),
+        (4, "lexical_retrieval"),
     ]
 
 
@@ -137,7 +151,7 @@ def test_checked_in_v1_fixture_upgrades_without_losing_identity(tmp_path: Path) 
         "obs_migration_fixture",
         "ent_migration_fixture",
     )
-    assert versions == [(1,), (2,), (3,)]
+    assert versions == [(1,), (2,), (3,), (4,)]
 
 
 def test_v3_migration_backfills_legacy_observation_order_deterministically(
@@ -266,6 +280,39 @@ def test_v3_migration_backfill_is_window_ranked_at_legacy_scale(tmp_path: Path) 
         connection.close()
 
 
+def test_v4_migration_adds_builtin_contentless_fts_without_source_rows(tmp_path: Path) -> None:
+    database_path = tmp_path / "v3.sqlite3"
+    connection = sqlite3.connect(database_path, isolation_level=None)
+    try:
+        connection.row_factory = sqlite3.Row
+        _configure_connection(connection, 1_000)
+        _ensure_migration_table(connection)
+        _apply_migrations(connection, _current_migrations()[:3])
+        assert (
+            connection.execute("SELECT sqlite_compileoption_used('ENABLE_FTS5')").fetchone()[0] == 1
+        )
+
+        _apply_migrations(connection)
+        migration = connection.execute(
+            "SELECT name FROM schema_migrations WHERE version = 4"
+        ).fetchone()
+        fts_sql = str(
+            connection.execute(
+                "SELECT sql FROM sqlite_schema WHERE name = 'lexical_fts'"
+            ).fetchone()[0]
+        )
+        assert migration[0] == "lexical_retrieval"
+        assert "content=''" in fts_sql
+        assert "fts_state_fingerprint" in {
+            str(row[1]) for row in connection.execute("PRAGMA table_info(lexical_index_state)")
+        }
+        assert connection.execute("SELECT count(*) FROM lexical_sources").fetchone()[0] == 0
+        assert connection.execute("SELECT count(*) FROM lexical_fts").fetchone()[0] == 0
+        assert connection.execute("SELECT count(*) FROM lexical_index_state").fetchone()[0] == 0
+    finally:
+        connection.close()
+
+
 def test_failed_migration_rolls_back_schema_and_version(tmp_path: Path) -> None:
     database_path = tmp_path / "ledger.sqlite3"
     with SQLiteLedgerRepository.open(database_path) as repository:  # type: ignore[attr-defined]
@@ -276,21 +323,21 @@ def test_failed_migration_rolls_back_schema_and_version(tmp_path: Path) -> None:
         _configure_connection(connection, 1_000)
         _ensure_migration_table(connection)
         broken = Migration(
-            version=4,
+            version=5,
             name="broken",
             statements=(
                 "CREATE TABLE migration_should_rollback(value TEXT) STRICT",
                 "THIS IS NOT SQL",
             ),
         )
-        with pytest.raises(MigrationError, match=r"migration 4 .* failed"):
+        with pytest.raises(MigrationError, match=r"migration 5 .* failed"):
             _apply_migrations(connection, (*_current_migrations(), broken))
 
         table = connection.execute(
             "SELECT name FROM sqlite_schema WHERE name = 'migration_should_rollback'"
         ).fetchone()
         version = connection.execute(
-            "SELECT version FROM schema_migrations WHERE version = 4"
+            "SELECT version FROM schema_migrations WHERE version = 5"
         ).fetchone()
         assert table is None
         assert version is None
@@ -346,6 +393,7 @@ def test_interrupted_migration_rolls_back_and_recovers_on_reopen(tmp_path: Path)
         (1, "canonical_evidence"),
         (2, "derived_projections"),
         (3, "observation_order"),
+        (4, "lexical_retrieval"),
     ]
 
 
@@ -607,6 +655,7 @@ def test_close_is_idempotent_and_migration_names_are_ordered(tmp_path: Path) -> 
         "canonical_evidence",
         "derived_projections",
         "observation_order",
+        "lexical_retrieval",
     )
 
 

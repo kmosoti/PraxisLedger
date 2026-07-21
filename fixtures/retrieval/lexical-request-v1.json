@@ -1,0 +1,9 @@
+{
+  "schema_version": "praxisledger.retrieval_request/v1",
+  "request_id": "ret_immutable_evidence",
+  "lexical": {
+    "match": "all",
+    "phrases": ["caller observation order"]
+  },
+  "limit": 10
+}

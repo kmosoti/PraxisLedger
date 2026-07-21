@@ -1,0 +1,21 @@
+{
+  "schema_version": "praxisledger.retrieval_request/v1",
+  "request_id": "ret_bootstrap_evidence",
+  "exact": [
+    {
+      "kind": "observation",
+      "event_id": "evt_ingestion_fixture",
+      "id": "obs_second_lexically"
+    }
+  ],
+  "lexical": {
+    "match": "all",
+    "terms": ["deterministic"],
+    "phrases": ["immutable evidence"]
+  },
+  "filters": {
+    "event_types": ["test.ingestion"],
+    "observation_kinds": ["capability.statement"]
+  },
+  "limit": 10
+}
