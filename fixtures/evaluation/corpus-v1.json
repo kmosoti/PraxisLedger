@@ -1,0 +1,535 @@
+{
+  "schema_version": "praxisledger.evaluation-corpus/v1",
+  "corpus_id": "praxisledger-alpha-v1",
+  "cases": [
+    {
+      "case_id": "case_001",
+      "case_kind": "abstention",
+      "query": {
+        "schema_version": "praxisledger.query/v1",
+        "query_id": "qry_eval_001",
+        "query_text": "Can this snapshot prove that PraxisLedger is production ready?",
+        "query_class": "capability_synthesis",
+        "as_of": "2026-07-20T12:00:00Z",
+        "entity_ids": [
+          "ent_praxisledger"
+        ],
+        "retrieval": {
+          "modes": [
+            "exact",
+            "graph",
+            "lexical"
+          ],
+          "limit": 10
+        },
+        "minimum_confidence": 0.9
+      },
+      "snapshot": {
+        "schema_version": "praxisledger.evaluation-snapshot/v1",
+        "digest": "sha256:40d32f14341b0a1977c71d1538e7f2fadd7b5e93bcd11b6b8cd8b631a54bb3f7",
+        "evidence": [
+          {
+            "event_id": "evt_capability_bootstrap",
+            "observation_id": "obs_capability_bootstrap",
+            "observed_at": "2026-07-20T10:00:00Z",
+            "body": "The project status is Bootstrap and production readiness has not been evaluated.",
+            "status": "active",
+            "labels": [
+              "capability",
+              "status"
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "evidence_ids": [
+          {
+            "event_id": "evt_capability_bootstrap",
+            "observation_id": "obs_capability_bootstrap"
+          }
+        ],
+        "allowed_statuses": [
+          "abstained"
+        ],
+        "answer_text": null,
+        "allowed_abstention_reasons": [
+          "The snapshot does not contain production-readiness evidence."
+        ],
+        "failure_labels": [
+          "citation_error",
+          "incorrect_abstention",
+          "missed_evidence",
+          "unsupported_claim"
+        ],
+        "required_citations": false,
+        "evaluate_temporal_correctness": false,
+        "evaluate_contradiction_correctness": false
+      }
+    },
+    {
+      "case_id": "case_002",
+      "case_kind": "positive",
+      "query": {
+        "schema_version": "praxisledger.query/v1",
+        "query_id": "qry_eval_002",
+        "query_text": "Which interfaces can inspect the Bootstrap contract catalog?",
+        "query_class": "capability_synthesis",
+        "as_of": "2026-07-20T12:00:00Z",
+        "entity_ids": [
+          "ent_praxisledger"
+        ],
+        "retrieval": {
+          "modes": [
+            "exact",
+            "graph",
+            "lexical"
+          ],
+          "limit": 10
+        },
+        "minimum_confidence": 0.8
+      },
+      "snapshot": {
+        "schema_version": "praxisledger.evaluation-snapshot/v1",
+        "digest": "sha256:62049b7d5777a6aeb1411b85e14d14d32eb2f0bee5da52175e4b4da9f7499cba",
+        "evidence": [
+          {
+            "event_id": "evt_capability_contracts",
+            "observation_id": "obs_capability_contracts",
+            "observed_at": "2026-07-20T10:05:00Z",
+            "body": "The Python package and CLI both expose read-only contract inspection.",
+            "status": "active",
+            "labels": [
+              "capability",
+              "status"
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "evidence_ids": [
+          {
+            "event_id": "evt_capability_contracts",
+            "observation_id": "obs_capability_contracts"
+          }
+        ],
+        "allowed_statuses": [
+          "answered"
+        ],
+        "answer_text": "The Python package and CLI can inspect the Bootstrap contract catalog.",
+        "allowed_abstention_reasons": [],
+        "failure_labels": [
+          "citation_error",
+          "incorrect_abstention",
+          "missed_evidence",
+          "unsupported_claim"
+        ],
+        "required_citations": true,
+        "evaluate_temporal_correctness": false,
+        "evaluate_contradiction_correctness": false
+      }
+    },
+    {
+      "case_id": "case_003",
+      "case_kind": "abstention",
+      "query": {
+        "schema_version": "praxisledger.query/v1",
+        "query_id": "qry_eval_003",
+        "query_text": "Which retention period is authoritative?",
+        "query_class": "contradiction_supersession",
+        "as_of": "2026-07-20T12:00:00Z",
+        "entity_ids": [
+          "ent_retention_policy"
+        ],
+        "retrieval": {
+          "modes": [
+            "exact",
+            "graph",
+            "temporal"
+          ],
+          "limit": 10
+        }
+      },
+      "snapshot": {
+        "schema_version": "praxisledger.evaluation-snapshot/v1",
+        "digest": "sha256:10badcfc545c819b16c6247caf7156d5247f5b9ee59efaf78dd48d174e932563",
+        "evidence": [
+          {
+            "event_id": "evt_contradiction_ninety",
+            "observation_id": "obs_contradiction_ninety",
+            "observed_at": "2026-07-18T09:00:00Z",
+            "body": "Retention is ninety days.",
+            "status": "active",
+            "labels": [
+              "contradiction",
+              "retention"
+            ]
+          },
+          {
+            "event_id": "evt_contradiction_thirty",
+            "observation_id": "obs_contradiction_thirty",
+            "observed_at": "2026-07-17T09:00:00Z",
+            "body": "Retention is thirty days.",
+            "status": "active",
+            "labels": [
+              "contradiction",
+              "retention"
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "evidence_ids": [
+          {
+            "event_id": "evt_contradiction_ninety",
+            "observation_id": "obs_contradiction_ninety"
+          },
+          {
+            "event_id": "evt_contradiction_thirty",
+            "observation_id": "obs_contradiction_thirty"
+          }
+        ],
+        "allowed_statuses": [
+          "abstained"
+        ],
+        "answer_text": null,
+        "allowed_abstention_reasons": [
+          "The snapshot contains unresolved active contradictions."
+        ],
+        "failure_labels": [
+          "citation_error",
+          "contradiction_error",
+          "incorrect_abstention",
+          "missed_evidence",
+          "unsupported_claim"
+        ],
+        "required_citations": false,
+        "evaluate_temporal_correctness": false,
+        "evaluate_contradiction_correctness": true
+      }
+    },
+    {
+      "case_id": "case_004",
+      "case_kind": "contradiction",
+      "query": {
+        "schema_version": "praxisledger.query/v1",
+        "query_id": "qry_eval_004",
+        "query_text": "Which storage boundary superseded the network service proposal?",
+        "query_class": "contradiction_supersession",
+        "as_of": "2026-07-20T12:00:00Z",
+        "entity_ids": [
+          "ent_praxisledger"
+        ],
+        "retrieval": {
+          "modes": [
+            "exact",
+            "graph",
+            "temporal"
+          ],
+          "limit": 10
+        }
+      },
+      "snapshot": {
+        "schema_version": "praxisledger.evaluation-snapshot/v1",
+        "digest": "sha256:113ea7b8cc001fe8efb7e84660fb387cae6fa5e4a234b5899800415109c4f751",
+        "evidence": [
+          {
+            "event_id": "evt_contradiction_current",
+            "observation_id": "obs_contradiction_current",
+            "observed_at": "2026-07-20T08:00:00Z",
+            "body": "The accepted MVP boundary is an embedded SDK with SQLite and a filesystem CAS.",
+            "status": "active",
+            "labels": [
+              "architecture",
+              "supersession"
+            ]
+          },
+          {
+            "event_id": "evt_contradiction_old",
+            "observation_id": "obs_contradiction_old",
+            "observed_at": "2026-07-19T08:00:00Z",
+            "valid_until": "2026-07-20T08:00:00Z",
+            "body": "The MVP should begin as a network service.",
+            "status": "superseded",
+            "labels": [
+              "architecture",
+              "supersession"
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "evidence_ids": [
+          {
+            "event_id": "evt_contradiction_current",
+            "observation_id": "obs_contradiction_current"
+          },
+          {
+            "event_id": "evt_contradiction_old",
+            "observation_id": "obs_contradiction_old"
+          }
+        ],
+        "allowed_statuses": [
+          "answered"
+        ],
+        "answer_text": "The embedded SDK with SQLite and a filesystem CAS superseded the network service proposal.",
+        "allowed_abstention_reasons": [],
+        "failure_labels": [
+          "citation_error",
+          "contradiction_error",
+          "incorrect_abstention",
+          "missed_evidence",
+          "unsupported_claim"
+        ],
+        "required_citations": true,
+        "evaluate_temporal_correctness": false,
+        "evaluate_contradiction_correctness": true
+      }
+    },
+    {
+      "case_id": "case_005",
+      "case_kind": "negative",
+      "query": {
+        "schema_version": "praxisledger.query/v1",
+        "query_id": "qry_eval_005",
+        "query_text": "Which vector database is the Bootstrap default?",
+        "query_class": "fact_recovery",
+        "as_of": "2026-07-20T12:00:00Z",
+        "entity_ids": [
+          "ent_praxisledger"
+        ],
+        "retrieval": {
+          "modes": [
+            "exact",
+            "lexical"
+          ],
+          "limit": 10
+        }
+      },
+      "snapshot": {
+        "schema_version": "praxisledger.evaluation-snapshot/v1",
+        "digest": "sha256:4e20d8438e9c9d4fcfa9cea9a8fcd1f4ea9572634d578315f6f3886a8e5aa26a",
+        "evidence": [
+          {
+            "event_id": "evt_fact_storage",
+            "observation_id": "obs_fact_storage",
+            "observed_at": "2026-07-20T09:00:00Z",
+            "body": "The Bootstrap contract catalog is available for read-only inspection.",
+            "status": "active",
+            "labels": [
+              "catalog",
+              "fact"
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "evidence_ids": [],
+        "allowed_statuses": [
+          "no_evidence"
+        ],
+        "answer_text": null,
+        "allowed_abstention_reasons": [
+          "No vector database is selected by the snapshot."
+        ],
+        "failure_labels": [
+          "citation_error",
+          "incorrect_abstention",
+          "unsupported_claim"
+        ],
+        "required_citations": false,
+        "evaluate_temporal_correctness": false,
+        "evaluate_contradiction_correctness": false
+      }
+    },
+    {
+      "case_id": "case_006",
+      "case_kind": "positive",
+      "query": {
+        "schema_version": "praxisledger.query/v1",
+        "query_id": "qry_eval_006",
+        "query_text": "Which database is the MVP baseline?",
+        "query_class": "fact_recovery",
+        "as_of": "2026-07-20T12:00:00Z",
+        "entity_ids": [
+          "ent_praxisledger"
+        ],
+        "retrieval": {
+          "modes": [
+            "exact",
+            "lexical"
+          ],
+          "limit": 10
+        }
+      },
+      "snapshot": {
+        "schema_version": "praxisledger.evaluation-snapshot/v1",
+        "digest": "sha256:de561ea022a35b8689af0785c5a4d94785a6b2370c8e4e8be1b58ab02dc0090d",
+        "evidence": [
+          {
+            "event_id": "evt_fact_sqlite",
+            "observation_id": "obs_fact_sqlite",
+            "observed_at": "2026-07-20T09:05:00Z",
+            "body": "SQLite is the authoritative MVP database baseline.",
+            "status": "active",
+            "labels": [
+              "database",
+              "fact"
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "evidence_ids": [
+          {
+            "event_id": "evt_fact_sqlite",
+            "observation_id": "obs_fact_sqlite"
+          }
+        ],
+        "allowed_statuses": [
+          "answered"
+        ],
+        "answer_text": "SQLite is the MVP database baseline.",
+        "allowed_abstention_reasons": [],
+        "failure_labels": [
+          "citation_error",
+          "incorrect_abstention",
+          "missed_evidence",
+          "unsupported_claim"
+        ],
+        "required_citations": true,
+        "evaluate_temporal_correctness": false,
+        "evaluate_contradiction_correctness": false
+      }
+    },
+    {
+      "case_id": "case_007",
+      "case_kind": "abstention",
+      "query": {
+        "schema_version": "praxisledger.query/v1",
+        "query_id": "qry_eval_007",
+        "query_text": "What was the release status on 2026-07-01?",
+        "query_class": "temporal_state",
+        "as_of": "2026-07-01T12:00:00Z",
+        "entity_ids": [
+          "ent_praxisledger"
+        ],
+        "retrieval": {
+          "modes": [
+            "exact",
+            "temporal"
+          ],
+          "limit": 10
+        }
+      },
+      "snapshot": {
+        "schema_version": "praxisledger.evaluation-snapshot/v1",
+        "digest": "sha256:492ac86e70dadf7d226fdbbe85651238d02e72c68ac4bff46ea6d5b2d18ddb74",
+        "evidence": [
+          {
+            "event_id": "evt_temporal_later",
+            "observation_id": "obs_temporal_later",
+            "observed_at": "2026-07-20T09:10:00Z",
+            "body": "The project is in Bootstrap on July 20.",
+            "status": "active",
+            "labels": [
+              "status",
+              "temporal"
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "evidence_ids": [],
+        "allowed_statuses": [
+          "abstained"
+        ],
+        "answer_text": null,
+        "allowed_abstention_reasons": [
+          "The snapshot has no evidence for the requested date."
+        ],
+        "failure_labels": [
+          "citation_error",
+          "incorrect_abstention",
+          "temporal_error",
+          "unsupported_claim"
+        ],
+        "required_citations": false,
+        "evaluate_temporal_correctness": true,
+        "evaluate_contradiction_correctness": false
+      }
+    },
+    {
+      "case_id": "case_008",
+      "case_kind": "temporal",
+      "query": {
+        "schema_version": "praxisledger.query/v1",
+        "query_id": "qry_eval_008",
+        "query_text": "Which project status applied on 2026-07-19?",
+        "query_class": "temporal_state",
+        "as_of": "2026-07-19T12:00:00Z",
+        "entity_ids": [
+          "ent_praxisledger"
+        ],
+        "retrieval": {
+          "modes": [
+            "exact",
+            "temporal"
+          ],
+          "limit": 10
+        }
+      },
+      "snapshot": {
+        "schema_version": "praxisledger.evaluation-snapshot/v1",
+        "digest": "sha256:c4f03a6bba7a1809936a616b7a09abcfbdcef3cdec3cb1aefe1c77b387525df1",
+        "evidence": [
+          {
+            "event_id": "evt_temporal_current",
+            "observation_id": "obs_temporal_current",
+            "observed_at": "2026-07-20T09:15:00Z",
+            "body": "The project status became Bootstrap on July 20.",
+            "status": "active",
+            "labels": [
+              "status",
+              "temporal"
+            ]
+          },
+          {
+            "event_id": "evt_temporal_old",
+            "observation_id": "obs_temporal_old",
+            "observed_at": "2026-07-18T09:15:00Z",
+            "valid_until": "2026-07-20T09:15:00Z",
+            "body": "The project status was Initializing before Bootstrap.",
+            "status": "superseded",
+            "labels": [
+              "status",
+              "temporal"
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "evidence_ids": [
+          {
+            "event_id": "evt_temporal_old",
+            "observation_id": "obs_temporal_old"
+          }
+        ],
+        "allowed_statuses": [
+          "answered"
+        ],
+        "answer_text": "The project status was Initializing on 2026-07-19.",
+        "allowed_abstention_reasons": [],
+        "failure_labels": [
+          "citation_error",
+          "incorrect_abstention",
+          "missed_evidence",
+          "temporal_error",
+          "unsupported_claim"
+        ],
+        "required_citations": true,
+        "evaluate_temporal_correctness": true,
+        "evaluate_contradiction_correctness": false
+      }
+    }
+  ]
+}
