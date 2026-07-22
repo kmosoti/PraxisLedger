@@ -55,6 +55,7 @@ from praxisledger.reasoning import (
     build_reason_result,
     default_reason_policy,
     parse_reason_request,
+    reason_requires_traversal,
     replay_reason_result,
     traversal_request_document,
 )
@@ -426,6 +427,7 @@ class Ledger:
         parsed = parse_reason_request(
             request.as_dict() if isinstance(request, ReasonRequest) else request
         )
+        policy = default_reason_policy()
         evidence = self.repository.evidence_snapshot()
         if evidence.ledger_revision != parsed.ledger_revision:
             raise ReasoningRevisionMismatchError(
@@ -443,13 +445,13 @@ class Ledger:
             index_fingerprint = index_state.index_fingerprint
         traversal_result: TraversalResult | None = None
         graph_fingerprint: str | None = None
-        if {"graph", "temporal"}.intersection(parsed.query.modes):
+        if reason_requires_traversal(parsed, policy):
             graph_state = self.repository.graph_projection_state()
             if graph_state is None:
                 raise ReasoningStorageError("temporal graph has not been built for this ledger")
             graph_fingerprint = graph_state.graph_fingerprint
             traversal_result = self.traverse_graph(
-                traversal_request_document(parsed, graph_fingerprint)
+                traversal_request_document(parsed, graph_fingerprint, policy)
             )
         result = build_reason_result(
             parsed,
@@ -458,7 +460,7 @@ class Ledger:
             traversal_result=traversal_result,
             index_fingerprint=index_fingerprint,
             graph_fingerprint=graph_fingerprint,
-            policy=default_reason_policy(),
+            policy=policy,
         )
         persisted, _ = self.repository.persist_reason_result(result)
         return persisted

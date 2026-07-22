@@ -1,0 +1,10 @@
+{
+  "schema_version": "praxisledger.reason_policy/v2",
+  "policy_id": "reason_policy_default_v2",
+  "planner_version": "praxisledger.rule-planner/v1",
+  "plans": {},
+  "bounds": {},
+  "claim_policy": "structured_claims_only",
+  "compression": "identity",
+  "model_adapter": "disabled"
+}

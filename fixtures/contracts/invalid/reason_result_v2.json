@@ -1,0 +1,14 @@
+{
+  "schema_version": "praxisledger.reason_result/v2",
+  "ok": false,
+  "request_id": "rsn_contract_fixture",
+  "answer_basis": {
+    "outcome_code": "no_evidence",
+    "source_claim_ids": [],
+    "lifecycle_resolutions": []
+  },
+  "error": {
+    "code": "invalid_request",
+    "message": "A failure must not contain a successful answer basis."
+  }
+}

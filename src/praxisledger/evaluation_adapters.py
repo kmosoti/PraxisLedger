@@ -30,7 +30,8 @@ from praxisledger.ledger import Ledger
 from praxisledger.reasoning import ReasonResult
 
 PROFILE_SCHEMA_VERSION: Final = "praxisledger.evaluation_runtime_profile/v1"
-ADAPTER_VERSION: Final = "praxisledger.runtime-evaluation-adapter/v1"
+ADAPTER_VERSION_V1: Final = "praxisledger.runtime-evaluation-adapter/v1"
+ADAPTER_VERSION: Final = "praxisledger.runtime-evaluation-adapter/v2"
 TREATMENTS: Final[tuple[str, ...]] = (
     "snapshot-exact",
     "fts5-only",
@@ -172,6 +173,14 @@ class RuntimeCaseIdentity:
             "reason_plan_fingerprint": self.reason_plan_fingerprint,
             "reason_result_fingerprint": self.reason_result_fingerprint,
         }
+
+
+@dataclass(frozen=True, slots=True)
+class RuntimeReasonEvidence:
+    """Replay-authenticated product result and its exact adapter projection."""
+
+    reason_result: ReasonResult
+    case_result: CaseResult
 
 
 @dataclass(slots=True)
@@ -380,6 +389,29 @@ class RuntimeEvaluationAdapter:
                 )
             )
         return tuple(values)
+
+    def reason_evidence(self, case_id: str) -> RuntimeReasonEvidence:
+        """Return the stored rule-reasoning capsule and its exact gold-free projection."""
+
+        if self._closed:
+            raise RuntimeEvaluationExecutionError("runtime evaluation adapter is closed")
+        prepared = self._prepared.get(case_id)
+        if prepared is None:
+            raise RuntimeEvaluationError(f"adapter has no prepared case {case_id!r}")
+        result = prepared.reason_result
+        if result is None:
+            raise RuntimeEvaluationExecutionError(
+                f"case {case_id!r} has no rule-reasoning execution"
+            )
+        replayed = prepared.ledger.replay_reasoning(result.execution_id)
+        if replayed != result:
+            raise RuntimeEvaluationExecutionError(
+                f"case {case_id!r} reasoning replay differs from execution"
+            )
+        return RuntimeReasonEvidence(
+            reason_result=replayed,
+            case_result=_reason_case_result(prepared, replayed),
+        )
 
     def close(self) -> None:
         if not self._closed:
@@ -893,6 +925,13 @@ def _evaluate_prepared(prepared: _PreparedCase, treatment: TreatmentName) -> Cas
     reason_request = _reason_request(prepared, query, limit)
     reason = prepared.ledger.reason(reason_request)
     prepared.reason_result = reason
+    return _reason_case_result(prepared, reason)
+
+
+def _reason_case_result(prepared: _PreparedCase, reason: ReasonResult) -> CaseResult:
+    query = prepared.task.query_document()
+    retrieval = _object(query["retrieval"], "task.query.retrieval")
+    limit = cast(int, retrieval["limit"])
     retrieved: list[str] = []
     retrieval_document = (
         None

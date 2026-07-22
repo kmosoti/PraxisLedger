@@ -17,6 +17,7 @@ from typing import Final, Protocol, Self, cast
 CORPUS_SCHEMA_VERSION: Final = "praxisledger.evaluation-corpus/v1"
 SNAPSHOT_SCHEMA_VERSION: Final = "praxisledger.evaluation-snapshot/v1"
 REPORT_SCHEMA_VERSION: Final = "praxisledger.evaluation_report/v1"
+REPORT_SCHEMA_VERSION_V2: Final = "praxisledger.evaluation_report/v2"
 
 QUERY_CLASSES: Final[tuple[str, ...]] = (
     "capability_synthesis",
@@ -56,12 +57,16 @@ _REQUIRED_COVERAGE: Final[Mapping[str, frozenset[str]]] = {
     "fact_recovery": frozenset(("negative", "positive")),
     "temporal_state": frozenset(("abstention", "temporal")),
 }
-_REQUIRED_REPORT_SCHEMA_VERSIONS: Final[Mapping[str, str]] = {
+_REQUIRED_REPORT_SCHEMA_VERSIONS_V1: Final[Mapping[str, str]] = {
     "answer": "praxisledger.answer/v1",
     "evaluation_corpus": CORPUS_SCHEMA_VERSION,
     "evaluation_report": REPORT_SCHEMA_VERSION,
     "evaluation_snapshot": SNAPSHOT_SCHEMA_VERSION,
     "query": "praxisledger.query/v1",
+}
+_REQUIRED_REPORT_SCHEMA_VERSIONS_V2: Final[Mapping[str, str]] = {
+    **_REQUIRED_REPORT_SCHEMA_VERSIONS_V1,
+    "evaluation_report": REPORT_SCHEMA_VERSION_V2,
 }
 _SOURCE_REVISION_PATTERN: Final = re.compile(r"[0-9a-f]{40}")
 _CLAIM_ID_PATTERN: Final = re.compile(r"claim_[a-z0-9][a-z0-9._-]{0,127}")
@@ -319,7 +324,9 @@ class EvaluationCaseOutcome:
     correct: bool | None
     realized_failure_labels: tuple[str, ...]
 
-    def as_dict(self) -> dict[str, object]:
+    def as_dict(self, report_schema_version: str = REPORT_SCHEMA_VERSION) -> dict[str, object]:
+        if report_schema_version not in {REPORT_SCHEMA_VERSION, REPORT_SCHEMA_VERSION_V2}:
+            raise EvaluationInputError("unsupported evaluation report schema version")
         return {
             "abstention_reason": self.abstention_reason,
             "answer_status": self.answer_status,
@@ -462,6 +469,7 @@ class EvaluationReport:
     provenance: ReportProvenance
     metrics: EvaluationMetrics
     report_fingerprint: str
+    schema_version: str = REPORT_SCHEMA_VERSION
 
     def as_dict(self) -> dict[str, object]:
         document = self._body()
@@ -479,11 +487,13 @@ class EvaluationReport:
             "adapter": {"name": self.adapter_name, "version": self.adapter_version},
             "corpus_digest": self.corpus_digest,
             "corpus_id": self.corpus_id,
-            "case_outcomes": [outcome.as_dict() for outcome in self.case_outcomes],
+            "case_outcomes": [
+                outcome.as_dict(self.schema_version) for outcome in self.case_outcomes
+            ],
             "ledger_snapshot_digests": dict(self.snapshot_digests),
             "metrics": self.metrics.as_dict(),
             "provenance": self.provenance.as_dict(),
-            "schema_version": REPORT_SCHEMA_VERSION,
+            "schema_version": self.schema_version,
         }
 
 
@@ -695,12 +705,15 @@ def _evaluate_corpus(
     *,
     k: int,
     include_calibration: bool,
+    report_schema_version: str = REPORT_SCHEMA_VERSION,
 ) -> tuple[EvaluationMetrics, tuple[EvaluationCaseOutcome, ...]]:
     if isinstance(k, bool) or not isinstance(k, int) or k <= 0:
         raise EvaluationInputError("k must be a positive integer")
 
     if not isinstance(include_calibration, bool):
         raise EvaluationInputError("include_calibration must be a boolean")
+    if report_schema_version not in {REPORT_SCHEMA_VERSION, REPORT_SCHEMA_VERSION_V2}:
+        raise EvaluationInputError("unsupported evaluation report schema version")
     ordered_measurements = _align_measured_results(corpus, run)
     ordered_assessments = _align_assessments(corpus, assessments)
     retrieval_metrics: list[RetrievalMetrics] = []
@@ -718,7 +731,12 @@ def _evaluate_corpus(
     ):
         result = measured.result
         confidence = _validate_case_result(case, result)
-        _validate_case_assessment(case, result, assessment)
+        _validate_case_assessment(
+            case,
+            result,
+            assessment,
+            report_schema_version=report_schema_version,
+        )
         latency_ms = _require_finite_nonnegative(
             measured.latency_ms, f"result {case.case_id} latency"
         )
@@ -737,7 +755,12 @@ def _evaluate_corpus(
             temporal_scores.append(float(assessment.temporal_correct))
         if assessment.contradiction_correct is not None:
             contradiction_scores.append(float(assessment.contradiction_correct))
-        abstention_correct = _abstention_is_correct(case, result)
+        abstention_correct = (
+            cast(bool, assessment.correct)
+            if report_schema_version == REPORT_SCHEMA_VERSION_V2
+            and result.answer_status != "answered"
+            else _abstention_is_correct(case, result)
+        )
         citations_valid = _citations_are_valid(case, result)
         if case.allowed_statuses != ("answered",):
             abstention_scores.append(float(abstention_correct))
@@ -837,16 +860,22 @@ def build_evaluation_report(
     *,
     k: int = 10,
     include_calibration: bool = False,
+    report_schema_version: str = REPORT_SCHEMA_VERSION,
 ) -> EvaluationReport:
     """Build a deterministic report with all required reproducibility evidence."""
 
-    _validate_report_provenance(provenance, run)
+    _validate_report_provenance(
+        provenance,
+        run,
+        report_schema_version=report_schema_version,
+    )
     metrics, outcomes = _evaluate_corpus(
         corpus,
         run,
         assessments,
         k=k,
         include_calibration=include_calibration,
+        report_schema_version=report_schema_version,
     )
     snapshots = tuple((case.case_id, case.snapshot_digest) for case in corpus.cases)
     provisional = EvaluationReport(
@@ -859,6 +888,7 @@ def build_evaluation_report(
         provenance=provenance,
         metrics=metrics,
         report_fingerprint="",
+        schema_version=report_schema_version,
     )
     return EvaluationReport(
         corpus_id=provisional.corpus_id,
@@ -870,6 +900,7 @@ def build_evaluation_report(
         provenance=provisional.provenance,
         metrics=provisional.metrics,
         report_fingerprint=fingerprint_document(provisional._body()),
+        schema_version=provisional.schema_version,
     )
 
 
@@ -894,8 +925,11 @@ def parse_evaluation_report(document: object, corpus: EvaluationCorpus) -> Evalu
         },
         "report",
     )
-    if root["schema_version"] != REPORT_SCHEMA_VERSION:
-        raise EvaluationInputError(f"report.schema_version must be {REPORT_SCHEMA_VERSION!r}")
+    report_schema_version = root["schema_version"]
+    if report_schema_version not in {REPORT_SCHEMA_VERSION, REPORT_SCHEMA_VERSION_V2}:
+        raise EvaluationInputError(
+            "report.schema_version must identify a supported evaluation report contract"
+        )
     if root["corpus_id"] != corpus.corpus_id or root["corpus_digest"] != corpus.digest:
         raise EvaluationInputError("report corpus identity does not match the supplied corpus")
     _preflight_report_snapshot_digests(root["ledger_snapshot_digests"], corpus)
@@ -1090,6 +1124,7 @@ def parse_evaluation_report(document: object, corpus: EvaluationCorpus) -> Evalu
         provenance,
         k=cutoff_k,
         include_calibration=metrics_document.get("brier_score") is not None,
+        report_schema_version=cast(str, report_schema_version),
     )
     if canonical_json(rebuilt.as_dict()) != canonical_json(root):
         raise EvaluationInputError(
@@ -1618,7 +1653,11 @@ def _validate_case_result(case: EvaluationCase, result: CaseResult) -> float:
 
 
 def _validate_case_assessment(
-    case: EvaluationCase, result: CaseResult, assessment: CaseAssessment
+    case: EvaluationCase,
+    result: CaseResult,
+    assessment: CaseAssessment,
+    *,
+    report_schema_version: str = REPORT_SCHEMA_VERSION,
 ) -> None:
     claim = assessment.claim
     if result.answer_status == "answered":
@@ -1643,12 +1682,18 @@ def _validate_case_assessment(
         raise EvaluationInputError(
             f"assessment {case.case_id} must not bind a claim to a non-answered result"
         )
-    if assessment.correct is not None and not isinstance(assessment.correct, bool):
-        raise EvaluationInputError(f"assessment {case.case_id} correct must be boolean or null")
-    if result.answer_status != "answered" and assessment.correct is not None:
-        raise EvaluationInputError(
-            f"assessment {case.case_id} correct must be null for a non-answered result"
-        )
+    if report_schema_version == REPORT_SCHEMA_VERSION_V2:
+        if not isinstance(assessment.correct, bool):
+            raise EvaluationInputError(
+                f"assessment {case.case_id} correct must be boolean for report v2"
+            )
+    else:
+        if assessment.correct is not None and not isinstance(assessment.correct, bool):
+            raise EvaluationInputError(f"assessment {case.case_id} correct must be boolean or null")
+        if result.answer_status != "answered" and assessment.correct is not None:
+            raise EvaluationInputError(
+                f"assessment {case.case_id} correct must be null for a non-answered result"
+            )
     _validate_applicable_boolean(
         assessment.temporal_correct,
         case.evaluate_temporal_correctness,
@@ -1797,13 +1842,23 @@ def _freeze_commands(commands: Sequence[Sequence[str]]) -> tuple[tuple[str, ...]
     return tuple(frozen)
 
 
-def _validate_report_provenance(provenance: ReportProvenance, run: EvaluationRun) -> None:
+def _validate_report_provenance(
+    provenance: ReportProvenance,
+    run: EvaluationRun,
+    *,
+    report_schema_version: str = REPORT_SCHEMA_VERSION,
+) -> None:
     if not isinstance(provenance, ReportProvenance):
         raise EvaluationInputError("provenance must be ReportProvenance")
+    required_versions = (
+        _REQUIRED_REPORT_SCHEMA_VERSIONS_V2
+        if report_schema_version == REPORT_SCHEMA_VERSION_V2
+        else _REQUIRED_REPORT_SCHEMA_VERSIONS_V1
+    )
     schema_versions = dict(provenance.schema_versions)
     mismatches = {
         name: (schema_versions.get(name), required)
-        for name, required in _REQUIRED_REPORT_SCHEMA_VERSIONS.items()
+        for name, required in required_versions.items()
         if schema_versions.get(name) != required
     }
     if mismatches:

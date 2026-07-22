@@ -12,6 +12,7 @@ synthesis, and a `no_evidence` boundary. Query prose is never converted into exe
 syntax; exact selectors and literal lexical phrases are declared separately in each
 `retrieval_request`.
 
-`expected-answer-v1.md` and `expected-answer-okf-v1.md` are exact projections of
-`fact-request-v1.json`. The OKF fixture is one v0.1 concept Markdown document with YAML
-frontmatter. It is not a claim that PraxisLedger emits a multi-file knowledge bundle.
+The `expected-answer-v1` pair preserves byte-exact replay of the frozen v1 capsule. The additive
+`expected-answer-v2` pair is the exact projection produced by the current v2 policy for the same
+`fact-request-v1.json` input. The OKF fixtures are v0.1 concept Markdown documents with YAML
+frontmatter. They do not claim that PraxisLedger emits a multi-file knowledge bundle.

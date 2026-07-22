@@ -20,8 +20,8 @@ uv run praxisledger evaluate run-suite \
   --output-directory "$OUTPUT_DIRECTORY"
 ```
 
-The output directory is fresh-only. It contains `suite.json` plus one existing
-`evaluation_report/v1` document for each treatment:
+The output directory is fresh-only. Current source emits `alpha-runtime-v2` in the retained
+`evaluation_suite/v1` envelope plus one `evaluation_report/v2` document for each treatment:
 
 1. `snapshot-exact.json`;
 2. `fts5-only.json`;
@@ -73,7 +73,7 @@ hide or tune away.
 
 ## First baseline outcome
 
-The first run preserved evidence recall at `1.0` and citation integrity at `1.0` for every
+The first v1 run preserved evidence recall at `1.0` and citation integrity at `1.0` for every
 treatment. FTS5-only precision improved by `0.125` over the snapshot-exact upper bound. Later
 stages also exposed regressions: exact plus FTS5 and graph expansion each lost `0.125` precision,
 the combined contradiction stage lost the temporal gain from the preceding stage, and final rule
@@ -83,19 +83,20 @@ Final rule reasoning reported precision `0.8125`, recall `1.0`, citation integri
 unsupported-claim rate `1.0`, and zero temporal, contradiction, abstention, exact-match, and
 normalized-match correctness. Calibration fields remain null. Those results do not justify Alpha
 promotion. The checked-in evidence README records the complete table, environment, digests, and
-exact commands; numeric policy remains an explicit owner decision.
+exact commands. Current v2 source structurally assesses replay-authenticated claims and outcomes,
+but only an exact suite generated from its published commit can support a new gate decision.
 
 ## Apply an approved policy
 
-After the owner approves a corpus-bound `evaluation_gate_policy/v1`, apply it to the already
-authenticated suite:
+After the owner approves a corpus-bound `evaluation_gate_policy/v2`, apply it to the already
+authenticated v2 suite:
 
 ```bash
 uv run praxisledger evaluate gate \
   --corpus fixtures/evaluation/corpus-v1.json \
   --profile config/evaluation/runtime-profile-v1.json \
   --suite "$OUTPUT_DIRECTORY/suite.json" \
-  --policy config/evaluation/alpha-gate-policy-v1.json \
+  --policy config/evaluation/alpha-gate-policy-v2.json \
   --output "$OUTPUT_DIRECTORY/gate-result.json"
 ```
 

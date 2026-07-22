@@ -48,11 +48,17 @@ def test_schema_files_match_public_catalog() -> None:
 @pytest.mark.parametrize("name", SCHEMA_NAMES)
 def test_public_schemas_are_valid_draft_2020_12(name: str) -> None:
     schema = load_schema(name)
+    version = "v2" if name.endswith("_v2") else "v1"
+    public_name = name.removesuffix("_v2")
 
     Draft202012Validator.check_schema(schema)
     assert schema["$schema"] == SCHEMA_DRAFT
-    assert schema["$id"] == f"https://schemas.praxisledger.dev/v1/{name}.schema.json"
-    assert schema["properties"]["schema_version"]["const"] == f"praxisledger.{name}/v1"
+    assert schema["$id"] == (
+        f"https://schemas.praxisledger.dev/{version}/{public_name}.schema.json"
+    )
+    assert schema["properties"]["schema_version"]["const"] == (
+        f"praxisledger.{public_name}/{version}"
+    )
 
 
 @pytest.mark.parametrize("fixture", VALID_FIXTURES, ids=lambda path: path.stem)
@@ -176,9 +182,9 @@ def test_runtime_graph_policy_projection_request_and_traversal_satisfy_contracts
         list(_validator("graph_projection_result").iter_errors(projection_result.as_dict())) == []
     )
     assert list(_validator("traversal_result").iter_errors(traversal_result.as_dict())) == []
-    assert list(_validator("reason_policy").iter_errors(default_reason_policy().as_dict())) == []
+    assert list(_validator("reason_policy_v2").iter_errors(default_reason_policy().as_dict())) == []
     assert list(_validator("reason_request").iter_errors(reason_request)) == []
-    assert list(_validator("reason_result").iter_errors(reason_result.as_dict())) == []
+    assert list(_validator("reason_result_v2").iter_errors(reason_result.as_dict())) == []
     assert (
         list(_validator("reason_projection_result").iter_errors(reason_projection.as_dict())) == []
     )

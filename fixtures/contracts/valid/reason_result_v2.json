@@ -1,0 +1,9 @@
+{
+  "schema_version": "praxisledger.reason_result/v2",
+  "ok": false,
+  "request_id": "rsn_contract_fixture",
+  "error": {
+    "code": "invalid_request",
+    "message": "The request is invalid."
+  }
+}

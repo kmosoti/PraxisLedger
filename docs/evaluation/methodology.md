@@ -32,6 +32,12 @@ Reasoning:
 - abstention correctness; and
 - citation integrity.
 
+Evaluation-report v2 assigns support and correctness only after execution. For final reasoning,
+the assessor cross-checks the exact adapter output against its replay-authenticated v2 capsule,
+structured source claims, citations, outcome code, conflict or lifecycle state, and query time.
+Exact and normalized answer matches remain wording diagnostics; they are not substitutes for
+evidence support.
+
 Calibration:
 
 - Brier score;
@@ -66,12 +72,13 @@ therefore verifies corpus, profile, adapter, report, suite, and gate-engine inte
 inventing performance targets or promoting project status. An exact baseline, explicit owner policy
 approval, checked-in evidence, and a passing CI gate are separate prerequisites for Alpha.
 
-The first exact baseline is checked in at source revision
+The first exact v1 baseline is checked in at source revision
 `0aa6906c565f19214bd69230635a6f4f8588a952`. It satisfies the baseline and evidence prerequisites,
 but its final reasoning treatment reports an unsupported-claim rate of `1.0` and zero temporal,
 contradiction, and abstention correctness. It is therefore evidence for threshold selection and
-bounded runtime follow-up, not evidence that Alpha has passed. Owner policy approval and a passing
-CI gate remain outstanding.
+bounded runtime follow-up, not evidence that Alpha has passed. The v2 correction retains those
+bytes unchanged. Owner policy approval, source-bound v2 evidence, and a passing CI gate remain
+outstanding.
 
 ## Reproducibility
 

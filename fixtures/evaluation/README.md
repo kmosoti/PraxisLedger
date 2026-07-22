@@ -63,9 +63,15 @@ metrics, snapshot keys, and the fingerprint so cross-field tampering cannot pass
 It verifies the supplied body fingerprint before numeric reconstruction and then compares canonical
 JSON representations exactly, rejecting numeric representation substitutions and negative zero.
 
+Evaluation-report v2 is additive. It requires a boolean correctness judgment for every outcome and
+lets the runtime assessor authenticate final reasoning against reason-result/v2 structure instead
+of literal answer or abstention prose. The frozen expected answer remains available for exact and
+normalized diagnostics. It is not exposed to a treatment and is not compiled into product output.
+
 PL-07b adds public runtime-profile, evaluation-suite, gate-policy, and gate-result contracts. One
 suite runs seven fixed treatments against isolated temporary SQLite ledgers and authenticates the
 semantic and physical corpus identities, source revision, relative argv, report bytes, metrics,
 deltas, and per-case runtime fingerprints. Initial suites disable calibration. Numeric Alpha
-thresholds, checked-in baseline evidence, CI enforcement, and status promotion follow only after
-the first exact source baseline and an explicit owner policy checkpoint.
+thresholds, checked-in evidence, CI enforcement, and status promotion follow only after an exact
+source-bound suite and an explicit owner policy checkpoint. Suite v1 dispatches the preserved
+`alpha-runtime-v1` evidence and current `alpha-runtime-v2` schema maps separately.

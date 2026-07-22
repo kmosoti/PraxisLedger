@@ -744,15 +744,16 @@ def test_evaluate_cli_runs_verifies_and_gates_one_authenticated_suite(
         "schema_version": "praxisledger.evaluation_suite_verification/v1",
         "source_revision": SOURCE_REVISION,
         "suite_fingerprint": suite["suite_fingerprint"],
-        "suite_id": "alpha-runtime-v1",
+        "suite_id": "alpha-runtime-v2",
     }
 
     policy = {
-        "schema_version": "praxisledger.evaluation_gate_policy/v1",
-        "policy_id": "cli-test-policy-v1",
+        "schema_version": "praxisledger.evaluation_gate_policy/v2",
+        "policy_id": "cli-test-policy-v2",
         "corpus_id": suite["corpus_id"],
         "corpus_digest": suite["corpus_digest"],
         "suite_id": suite["suite_id"],
+        "required_schema_versions": suite["schema_versions"],
         "required_treatments": list(TREATMENTS),
         "latency_mode": "advisory",
         "rules": [
@@ -789,7 +790,7 @@ def test_evaluate_cli_runs_verifies_and_gates_one_authenticated_suite(
     assert json.loads(Path("gate-result.json").read_text()) == result
 
     assert main([*verify_arguments, "--format", "text"]) == 0
-    assert capsys.readouterr().out.startswith("verified alpha-runtime-v1 7 reports sha256:")
+    assert capsys.readouterr().out.startswith("verified alpha-runtime-v2 7 reports sha256:")
 
 
 def test_evaluate_cli_returns_exit_six_for_failed_required_gate(
@@ -819,11 +820,12 @@ def test_evaluate_cli_returns_exit_six_for_failed_required_gate(
     )
     suite = json.loads(capsys.readouterr().out)
     policy = {
-        "schema_version": "praxisledger.evaluation_gate_policy/v1",
-        "policy_id": "cli-failing-policy-v1",
+        "schema_version": "praxisledger.evaluation_gate_policy/v2",
+        "policy_id": "cli-failing-policy-v2",
         "corpus_id": suite["corpus_id"],
         "corpus_digest": suite["corpus_digest"],
         "suite_id": suite["suite_id"],
+        "required_schema_versions": suite["schema_versions"],
         "required_treatments": list(TREATMENTS),
         "latency_mode": "advisory",
         "rules": [

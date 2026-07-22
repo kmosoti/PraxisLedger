@@ -12,7 +12,10 @@ def test_schema_catalog_is_sorted_and_complete() -> None:
 
     assert tuple(summary.name for summary in summaries) == SCHEMA_NAMES
     assert all(summary.draft == SCHEMA_DRAFT for summary in summaries)
-    assert all(summary.schema_id.endswith(f"/{summary.name}.schema.json") for summary in summaries)
+    assert all(
+        summary.schema_id.endswith(f"/{summary.name.removesuffix('_v2')}.schema.json")
+        for summary in summaries
+    )
     assert all(summary.title.startswith("PraxisLedger") for summary in summaries)
 
 

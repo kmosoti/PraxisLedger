@@ -5,27 +5,31 @@ perform free-form generation, infer claims from arbitrary observation prose, or 
 
 ## Public inputs and outputs
 
-- `reason_policy/v1` exposes the one built-in planner, hard limits, structured-claim-only policy,
-  identity compression, and disabled model adapter for inspection.
+- `reason_policy/v2` exposes the current built-in planner, hard limits,
+  structured-claim-only policy, identity compression, and disabled model adapter for inspection.
 - `reason_request/v1` wraps one unchanged `query/v1`, an exact ledger revision, and any required
   explicit `retrieval_request/v1` operands.
-- `reason_result/v1` returns either a typed error or a complete immutable successful execution
-  capsule.
+- `reason_result/v2` returns either a typed error or a complete immutable successful execution
+  capsule with a replay-derived answer basis.
 - `reason_projection_result/v1` receipts exact new Markdown or OKF v0.1 projection bytes.
 
-These contracts are additive. The meanings and validity of query, answer, claim, retrieval,
+These contracts are additive. Stored reason-policy/result v1 capsules retain their exact v1
+planner and compiler semantics. The meanings and validity of query, answer, claim, retrieval,
 traversal, and evidence-projection v1 documents do not change.
 
 ## Fixed plans
 
-Each query class selects one ordered chain from `praxisledger.rule-planner/v1`. The declared
+Each new execution selects one ordered chain from `praxisledger.rule-planner/v2`. The declared
 operators cover entity resolution, exact artifact/record lookup, lexical chunk retrieval, graph
 expansion, time and lifecycle folding, contradiction folding, evidence aggregation, structured
 claim selection, lifecycle deltas, answer compilation, and abstention as applicable. Some operators
 are explicit no-ops when a mode is absent; their presence still makes plan identity stable.
 
 Caller mode order is canonicalized. A caller cannot inject, reorder, or remove an operator. Query
-prose is retained in the capsule but is not compiled into retrieval syntax or a plan.
+prose is retained in the capsule but is not compiled into retrieval syntax or a plan. V2 executes
+the declared graph/time chain for any dated entity-anchored request that can produce a structured
+answer, even when exact or lexical modes omit an explicit graph token. V1 replay retains its
+original mode-driven dispatch.
 
 ## Evidence and answer policy
 
@@ -37,7 +41,9 @@ choosing one side. Lifecycle transitions and explicit active conflicts retain th
 references.
 
 The answer template renders only claim subject, predicate, and a scalar or entity object. It never
-paraphrases observation bodies. Outcomes are:
+paraphrases observation bodies. Temporal answers prefix the canonical `query.as_of`. A resolved
+supersession retains and renders the inactive prior claim plus its active replacement and cites
+both supports. Outcomes are:
 
 - `answered`: supported structured claims compile under the fixed class policy, all answer claim IDs
   name selected claims, all citations name selected observations, the minimum confidence is met,
@@ -45,7 +51,12 @@ paraphrases observation bodies. Outcomes are:
 - `no_evidence`: no qualifying evidence was selected, with zero confidence and no citations; or
 - `abstained`: evidence exists but has no supported structured claim, falls below the requested
   confidence, uses an unsupported object template, contains incompatible values, exceeds the query
-  class compilation policy, or contains an active contradiction.
+  class compilation policy, contains an active contradiction, or has no claim valid at the
+  requested instant.
+
+Every v2 result records a closed outcome code, exact source-claim IDs, and any lifecycle resolution
+used by compilation. Those fields are recomputed during replay; they are not caller or treatment
+labels.
 
 Confidence is the minimum selected claim policy score. It is not described as a calibrated
 probability before the Alpha evaluation gate.
@@ -60,8 +71,9 @@ reusing an execution identity for different bytes fails.
 
 The capsule contains request, policy and planner versions, plan, retrieval and traversal outputs,
 index/graph fingerprints, selected evidence, source claims, conflicts, lifecycle deltas, identity
-pre/post context, answer, null model execution, and a deterministic result fingerprint. Stored reads
-are bounded, duplicate-key-safe, UTF-8-only, metadata-checked, and replay-authenticated.
+pre/post context, answer, v2 answer basis, null model execution, and a deterministic result
+fingerprint. Stored reads are bounded, duplicate-key-safe, UTF-8-only, metadata-checked, and
+replay-authenticated. SQLite v6 stores both versions without a migration.
 
 Replay does not query current canonical evidence, an old FTS index, or an old graph snapshot. It
 validates the stored capsule, the nested retrieval/traversal contracts and self-fingerprints, their

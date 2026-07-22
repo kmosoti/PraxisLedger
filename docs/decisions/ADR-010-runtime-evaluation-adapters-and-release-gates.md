@@ -3,6 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-07-21
 - **Implementation milestone:** Alpha evaluation foundation (PL-07b)
+- **Versioned follow-up:** [ADR-011](ADR-011-versioned-alpha-reasoning-and-structural-assessment.md)
 
 ## Context
 

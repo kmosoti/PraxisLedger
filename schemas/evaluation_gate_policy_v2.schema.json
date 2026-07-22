@@ -1,0 +1,106 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.praxisledger.dev/v2/evaluation_gate_policy.schema.json",
+  "title": "PraxisLedger Evaluation Gate Policy v2",
+  "description": "Schema-bound metric thresholds for the structural v2 runtime suite.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version", "policy_id", "corpus_id", "corpus_digest", "suite_id",
+    "required_schema_versions", "required_treatments", "latency_mode", "rules",
+    "regressions", "policy_fingerprint"
+  ],
+  "properties": {
+    "schema_version": {"const": "praxisledger.evaluation_gate_policy/v2"},
+    "policy_id": {"$ref": "#/$defs/id"},
+    "corpus_id": {"$ref": "#/$defs/id"},
+    "corpus_digest": {"$ref": "#/$defs/digest"},
+    "suite_id": {"const": "alpha-runtime-v2"},
+    "required_schema_versions": {"$ref": "#/$defs/requiredSchemaVersions"},
+    "required_treatments": {
+      "const": [
+        "snapshot-exact", "fts5-only", "exact-fts5", "graph-expansion",
+        "graph-temporal", "graph-temporal-contradiction", "rule-reasoning"
+      ]
+    },
+    "latency_mode": {"enum": ["advisory", "binding"]},
+    "rules": {
+      "type": "array", "minItems": 1, "maxItems": 100, "uniqueItems": true,
+      "items": {"$ref": "#/$defs/rule"}
+    },
+    "regressions": {
+      "type": "array", "maxItems": 100, "uniqueItems": true,
+      "items": {"$ref": "#/$defs/regression"}
+    },
+    "policy_fingerprint": {"$ref": "#/$defs/digest"}
+  },
+  "$defs": {
+    "id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$"},
+    "digest": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+    "requiredSchemaVersions": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "answer", "evaluation_corpus", "evaluation_report", "evaluation_runtime_profile",
+        "evaluation_snapshot", "evaluation_suite", "query", "reason_policy", "reason_request",
+        "reason_result", "retrieval_request", "retrieval_result", "traversal_request",
+        "traversal_result"
+      ],
+      "properties": {
+        "answer": {"const": "praxisledger.answer/v1"},
+        "evaluation_corpus": {"const": "praxisledger.evaluation-corpus/v1"},
+        "evaluation_report": {"const": "praxisledger.evaluation_report/v2"},
+        "evaluation_runtime_profile": {"const": "praxisledger.evaluation_runtime_profile/v1"},
+        "evaluation_snapshot": {"const": "praxisledger.evaluation-snapshot/v1"},
+        "evaluation_suite": {"const": "praxisledger.evaluation_suite/v1"},
+        "query": {"const": "praxisledger.query/v1"},
+        "reason_policy": {"const": "praxisledger.reason_policy/v2"},
+        "reason_request": {"const": "praxisledger.reason_request/v1"},
+        "reason_result": {"const": "praxisledger.reason_result/v2"},
+        "retrieval_request": {"const": "praxisledger.retrieval_request/v1"},
+        "retrieval_result": {"const": "praxisledger.retrieval_result/v1"},
+        "traversal_request": {"const": "praxisledger.traversal_request/v1"},
+        "traversal_result": {"const": "praxisledger.traversal_result/v1"}
+      }
+    },
+    "treatment": {
+      "enum": [
+        "snapshot-exact", "fts5-only", "exact-fts5", "graph-expansion",
+        "graph-temporal", "graph-temporal-contradiction", "rule-reasoning"
+      ]
+    },
+    "metric": {
+      "enum": [
+        "evidence_precision_at_k", "evidence_recall_at_k", "exact_match_rate",
+        "normalized_match_rate", "unsupported_claim_rate", "temporal_correctness_rate",
+        "contradiction_correctness_rate", "abstention_correctness_rate",
+        "citation_integrity_rate", "latency.p50_ms", "latency.p95_ms", "brier_score",
+        "confidence_accuracy_gap"
+      ]
+    },
+    "rule": {
+      "type": "object", "additionalProperties": false,
+      "required": ["treatment", "metric", "comparator", "threshold", "enforcement"],
+      "properties": {
+        "treatment": {"$ref": "#/$defs/treatment"},
+        "metric": {"$ref": "#/$defs/metric"},
+        "comparator": {"enum": ["minimum", "maximum"]},
+        "threshold": {"type": "number"},
+        "enforcement": {"enum": ["advisory", "required"]}
+      }
+    },
+    "regression": {
+      "type": "object", "additionalProperties": false,
+      "required": [
+        "treatment", "baseline_treatment", "metric", "maximum_regression", "enforcement"
+      ],
+      "properties": {
+        "treatment": {"$ref": "#/$defs/treatment"},
+        "baseline_treatment": {"$ref": "#/$defs/treatment"},
+        "metric": {"$ref": "#/$defs/metric"},
+        "maximum_regression": {"type": "number", "minimum": 0},
+        "enforcement": {"enum": ["advisory", "required"]}
+      }
+    }
+  }
+}

@@ -14,6 +14,7 @@ from praxisledger.evaluation import (
     CORPUS_SCHEMA_VERSION,
     QUERY_CLASSES,
     REPORT_SCHEMA_VERSION,
+    REPORT_SCHEMA_VERSION_V2,
     SNAPSHOT_SCHEMA_VERSION,
     CalibrationUnavailableError,
     CaseAssessment,
@@ -1025,11 +1026,15 @@ def test_evaluate_corpus_rejects_invalid_runs_and_assessments(
         )
 
 
-def _provenance(*, reverse: bool = False) -> ReportProvenance:
+def _provenance(
+    *,
+    reverse: bool = False,
+    report_schema_version: str = REPORT_SCHEMA_VERSION,
+) -> ReportProvenance:
     schema_versions = {
         "answer": "praxisledger.answer/v1",
         "evaluation_corpus": CORPUS_SCHEMA_VERSION,
-        "evaluation_report": REPORT_SCHEMA_VERSION,
+        "evaluation_report": report_schema_version,
         "evaluation_snapshot": SNAPSHOT_SCHEMA_VERSION,
         "query": "praxisledger.query/v1",
     }
@@ -1102,6 +1107,38 @@ def test_report_is_complete_reproducible_and_self_fingerprinting(
 
     tampered = replace(first, corpus_digest="sha256:" + ("0" * 64))
     assert tampered.fingerprint_is_valid() is False
+
+
+def test_report_v2_round_trip_requires_structural_correctness_for_every_case(
+    corpus: EvaluationCorpus,
+) -> None:
+    assessments = tuple(
+        replace(assessment, correct=True)
+        for assessment in _perfect_assessments(corpus, labeled=True)
+    )
+    report = build_evaluation_report(
+        corpus,
+        _measured_run(corpus),
+        assessments,
+        _provenance(report_schema_version=REPORT_SCHEMA_VERSION_V2),
+        report_schema_version=REPORT_SCHEMA_VERSION_V2,
+    )
+
+    document = report.as_dict()
+    assert document["schema_version"] == REPORT_SCHEMA_VERSION_V2
+    assert parse_evaluation_report(document, corpus) == report
+    assert report.metrics.abstention_correctness_rate == 1.0
+
+    invalid = list(assessments)
+    invalid[0] = replace(invalid[0], correct=None)
+    with pytest.raises(EvaluationInputError, match="boolean for report v2"):
+        build_evaluation_report(
+            corpus,
+            _measured_run(corpus),
+            invalid,
+            _provenance(report_schema_version=REPORT_SCHEMA_VERSION_V2),
+            report_schema_version=REPORT_SCHEMA_VERSION_V2,
+        )
 
 
 def test_report_schema_binds_calibration_to_complete_correctness_labels(

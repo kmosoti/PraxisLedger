@@ -82,15 +82,21 @@ def test_frozen_corpus_runs_through_every_real_runtime_boundary(
     assert suite.reports[-1].metrics()["brier_score"] is None
     report = json.loads((tmp_path / "reports/rule-reasoning.json").read_text())
     assert report["metrics"]["calibration_case_count"] == 0
-    assert any(item["realized_failure_labels"] for item in report["case_outcomes"])
+    assert report["schema_version"] == "praxisledger.evaluation_report/v2"
+    assert report["metrics"]["unsupported_claim_rate"] == 0.0
+    assert report["metrics"]["temporal_correctness_rate"] == 1.0
+    assert report["metrics"]["contradiction_correctness_rate"] == 1.0
+    assert report["metrics"]["abstention_correctness_rate"] == 1.0
+    assert all(not item["realized_failure_labels"] for item in report["case_outcomes"])
     assert str(tmp_path) not in suite.to_json()
 
     policy_document = {
-        "schema_version": "praxisledger.evaluation_gate_policy/v1",
-        "policy_id": "integration-advisory-policy-v1",
+        "schema_version": "praxisledger.evaluation_gate_policy/v2",
+        "policy_id": "integration-advisory-policy-v2",
         "corpus_id": corpus.corpus_id,
         "corpus_digest": corpus.digest,
         "suite_id": suite.suite_id,
+        "required_schema_versions": dict(suite.schema_versions),
         "required_treatments": list(TREATMENTS),
         "latency_mode": "advisory",
         "rules": [

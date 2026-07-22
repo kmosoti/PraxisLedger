@@ -1,4 +1,5 @@
 import copy
+import hashlib
 import json
 from collections.abc import Callable
 from dataclasses import replace
@@ -144,6 +145,80 @@ def test_fixed_rule_plans_cover_answer_abstention_no_evidence_and_replay(
             reopened.replay_reasoning("exec_" + "0" * 32)
 
 
+def test_persisted_v1_traversal_capsule_replays_byte_exactly_beside_v2(
+    tmp_path: Path,
+) -> None:
+    application = tmp_path / "ledger"
+    request_document = _request("temporal-request-v1.json")
+
+    with Ledger.open(application) as ledger:
+        _prepare(ledger)
+        request = reasoning.parse_reason_request(request_document)
+        assert request.retrieval_request is not None
+        policy_v1 = reasoning._reason_policy_v1()
+        retrieval = ledger.retrieve(request.retrieval_request)
+        traversal = ledger.traverse_graph(
+            reasoning.traversal_request_document(request, GRAPH_FINGERPRINT, policy_v1)
+        )
+        v1 = reasoning.build_reason_result(
+            request,
+            ledger.repository.evidence_snapshot(),
+            retrieval_result=retrieval,
+            traversal_result=traversal,
+            index_fingerprint=None,
+            graph_fingerprint=GRAPH_FINGERPRINT,
+            policy=policy_v1,
+        )
+        v1_payload = reasoning.canonical_json(v1.as_dict()).encode("utf-8")
+
+        assert v1.as_dict()["schema_version"] == "praxisledger.reason_result/v1"
+        assert v1.execution_id == "exec_8afa49d499cce8664c872c0895eb5a56"
+        assert (
+            v1.result_fingerprint
+            == "sha256:815798b336a0985fb7f2879742b650e43ececbb47e451c4342a6c10d183f3364"
+        )
+        assert len(v1_payload) == 8_879
+        assert (
+            hashlib.sha256(v1_payload).hexdigest()
+            == "38709db9ee76bae1a262a7d8efe8acd3d0dbc45d293b72ad9fa527655cc2e40c"
+        )
+
+        repository = cast(SQLiteLedgerRepository, ledger.repository)
+        assert repository.schema_version == sqlite_module.CURRENT_SCHEMA_VERSION == 6
+        persisted_v1, inserted = repository.persist_reason_result(v1)
+        assert inserted is True
+        assert persisted_v1 == v1
+        row = repository._connection.execute(
+            "SELECT CAST(result_json AS BLOB) FROM reasoning_executions WHERE execution_id = ?",
+            (v1.execution_id,),
+        ).fetchone()
+        assert row is not None
+        assert bytes(row[0]) == v1_payload
+
+        v2 = ledger.reason(request_document)
+        assert v2.as_dict()["schema_version"] == "praxisledger.reason_result/v2"
+        assert v2.execution_id != v1.execution_id
+        assert v2.result_fingerprint != v1.result_fingerprint
+        assert v2.policy.policy_id != v1.policy.policy_id
+        assert v2.plan.planner_version != v1.plan.planner_version
+        assert v2.answer_basis is not None
+        assert v1.answer_basis is None
+        assert (
+            repository._connection.execute("SELECT count(*) FROM reasoning_executions").fetchone()[
+                0
+            ]
+            == 2
+        )
+
+    with Ledger.open(application) as reopened:
+        replayed_v1 = reopened.replay_reasoning(v1.execution_id)
+        replayed_v2 = reopened.replay_reasoning(v2.execution_id)
+        assert reasoning.canonical_json(replayed_v1.as_dict()).encode("utf-8") == v1_payload
+        assert replayed_v1.execution_id == v1.execution_id
+        assert replayed_v1.result_fingerprint == v1.result_fingerprint
+        assert replayed_v2 == v2
+
+
 def test_replay_rejects_reauthenticated_nested_traversal_tampering(tmp_path: Path) -> None:
     with Ledger.open(tmp_path / "ledger") as ledger:
         _prepare(ledger)
@@ -171,6 +246,24 @@ def test_replay_rejects_reauthenticated_nested_traversal_tampering(tmp_path: Pat
         reasoning.ReasoningReplayMismatchError,
         match=r"traversal.*does not authenticate",
     ):
+        reasoning.parse_reason_result(document)
+
+
+def test_v2_replay_recomputes_answer_basis_instead_of_trusting_stored_labels(
+    tmp_path: Path,
+) -> None:
+    with Ledger.open(tmp_path / "ledger") as ledger:
+        _prepare(ledger)
+        result = ledger.reason(_request("fact-request-v1.json"))
+
+    document = result.as_dict()
+    assert document["schema_version"] == "praxisledger.reason_result/v2"
+    document["answer_basis"]["outcome_code"] = "no_evidence"
+    unsigned = copy.deepcopy(document)
+    unsigned.pop("result_fingerprint")
+    document["result_fingerprint"] = reasoning.fingerprint(unsigned)
+
+    with pytest.raises(ReasoningReplayMismatchError, match="basis does not reproduce"):
         reasoning.parse_reason_result(document)
 
 
@@ -446,7 +539,7 @@ def test_answer_projections_match_reviewed_markdown_and_okf_bytes(tmp_path: Path
         markdown_receipt = ledger.project_reasoning(
             result.execution_id, LEDGER_REVISION, "markdown", markdown
         )
-        assert markdown.read_bytes() == (REASON_FIXTURES / "expected-answer-v1.md").read_bytes()
+        assert markdown.read_bytes() == (REASON_FIXTURES / "expected-answer-v2.md").read_bytes()
         assert markdown_receipt.projection_kind == "markdown"
         assert markdown_receipt.execution_id == result.execution_id
 
@@ -454,7 +547,7 @@ def test_answer_projections_match_reviewed_markdown_and_okf_bytes(tmp_path: Path
         okf_receipt = ledger.project_reasoning(
             result.execution_id, LEDGER_REVISION, "okf_v0.1", okf
         )
-        assert okf.read_bytes() == (REASON_FIXTURES / "expected-answer-okf-v1.md").read_bytes()
+        assert okf.read_bytes() == (REASON_FIXTURES / "expected-answer-okf-v2.md").read_bytes()
         assert okf_receipt.projection_kind == "okf_v0.1"
         assert okf_receipt.reason_result_fingerprint == result.result_fingerprint
         assert okf.read_text(encoding="utf-8").startswith('---\ntype: "PraxisLedger Answer"\n')
@@ -546,7 +639,7 @@ def test_reason_cli_executes_replays_projects_and_reports_typed_failures(
     ]
     assert main(reason_arguments) == 0
     result = json.loads(capsys.readouterr().out)
-    assert result["schema_version"] == "praxisledger.reason_result/v1"
+    assert result["schema_version"] == "praxisledger.reason_result/v2"
     assert result["answer"]["status"] == "answered"
 
     assert (
@@ -587,7 +680,7 @@ def test_reason_cli_executes_replays_projects_and_reports_typed_failures(
     )
     projection = json.loads(capsys.readouterr().out)
     assert projection["schema_version"] == "praxisledger.reason_projection_result/v1"
-    assert output.read_bytes() == (REASON_FIXTURES / "expected-answer-v1.md").read_bytes()
+    assert output.read_bytes() == (REASON_FIXTURES / "expected-answer-v2.md").read_bytes()
 
     invalid = tmp_path / "invalid-reason.json"
     invalid.write_text("{}", encoding="utf-8")

@@ -129,6 +129,30 @@ def _policy_document(
     return document
 
 
+def _v2_policy_document() -> dict[str, Any]:
+    document = _policy_document()
+    document.update(
+        schema_version="praxisledger.evaluation_gate_policy/v2",
+        policy_id="test-policy-v2",
+        suite_id="alpha-runtime-v2",
+        required_schema_versions=dict(gates._REQUIRED_V2_SUITE_SCHEMA_VERSIONS),
+    )
+    _resign(document, "policy_fingerprint")
+    return document
+
+
+def _v2_suite() -> EvaluationSuite:
+    provisional = replace(
+        _suite(),
+        suite_id="alpha-runtime-v2",
+        schema_versions=tuple(sorted(gates._REQUIRED_V2_SUITE_SCHEMA_VERSIONS.items())),
+        suite_fingerprint="",
+    )
+    return runtime._mark_evaluation_suite_authenticated(
+        replace(provisional, suite_fingerprint=fingerprint_document(provisional._body()))
+    )
+
+
 def _resign(document: dict[str, Any], field: str) -> None:
     body = dict(document)
     body.pop(field, None)
@@ -150,6 +174,74 @@ def test_policy_gate_and_result_round_trip(tmp_path: Path) -> None:
     assert load_evaluation_gate_result(output) == result
     with pytest.raises(RuntimeEvaluationIOError, match="fresh"):
         publish_evaluation_gate_result(result, output)
+
+
+def test_v2_policy_binds_structural_suite_schemas_before_thresholds() -> None:
+    policy = parse_evaluation_gate_policy(_v2_policy_document())
+    result = evaluate_evaluation_gate(_v2_suite(), policy)
+    assert policy.schema_version == "praxisledger.evaluation_gate_policy/v2"
+    assert policy.required_schema_versions == _v2_suite().schema_versions
+    assert result.status == "passed"
+
+    stale = replace(
+        _v2_suite(),
+        schema_versions=(("evaluation_suite", "praxisledger.evaluation_suite/v1"),),
+    )
+    with pytest.raises(RuntimeEvaluationError, match="required schema versions"):
+        evaluate_evaluation_gate(stale, policy)
+
+
+@pytest.mark.parametrize(
+    ("mutation", "message"),
+    [
+        (lambda value: value.update(suite_id="alpha-runtime-v1"), "must bind suite_id"),
+        (
+            lambda value: value["required_schema_versions"].pop("reason_result"),
+            "required schema versions differ",
+        ),
+        (
+            lambda value: (
+                value.update(
+                    schema_version="praxisledger.evaluation_gate_policy/v1",
+                    suite_id="alpha-runtime-v2",
+                ),
+                value.pop("required_schema_versions"),
+            ),
+            "must bind suite_id",
+        ),
+    ],
+)
+def test_policy_versions_reject_cross_epoch_suite_bindings(mutation: Any, message: str) -> None:
+    document = _v2_policy_document()
+    mutation(document)
+    _resign(document, "policy_fingerprint")
+    with pytest.raises(RuntimeEvaluationError, match=message):
+        parse_evaluation_gate_policy(document)
+
+
+def test_gate_reauthenticates_suite_and_policy_bodies_before_metrics() -> None:
+    suite = _v2_suite()
+    policy = parse_evaluation_gate_policy(_v2_policy_document())
+
+    stale_suite = runtime._mark_evaluation_suite_authenticated(
+        replace(suite, suite_fingerprint="sha256:" + "0" * 64)
+    )
+    with pytest.raises(RuntimeEvaluationError, match="suite instance is not authenticated"):
+        evaluate_evaluation_gate(stale_suite, policy)
+
+    stale_policy = replace(policy, policy_fingerprint="sha256:" + "0" * 64)
+    object.__setattr__(stale_policy, "_authentication", gates._AUTHENTICATED_POLICY)
+    with pytest.raises(RuntimeEvaluationError, match="policy instance is not authenticated"):
+        evaluate_evaluation_gate(suite, stale_policy)
+
+
+def test_v1_policy_object_cannot_smuggle_v2_schema_bindings() -> None:
+    policy = parse_evaluation_gate_policy(_policy_document())
+    with pytest.raises(RuntimeEvaluationError, match="v1 must not declare"):
+        replace(
+            policy,
+            required_schema_versions=(("evaluation_suite", "praxisledger.evaluation_suite/v1"),),
+        ).as_dict()
 
 
 def test_required_failures_fail_closed_while_advisory_failures_do_not() -> None:

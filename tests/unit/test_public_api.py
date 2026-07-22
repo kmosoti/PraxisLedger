@@ -15,6 +15,7 @@ def _round_trip_artifact(store: praxisledger.ArtifactStore, data: bytes) -> byte
 def test_embedded_sdk_exports_only_implemented_boundaries(tmp_path: Path) -> None:
     assert set(praxisledger.__all__) == {
         "ActiveConflict",
+        "AnswerBasis",
         "AnswerEnvelope",
         "ArtifactAudit",
         "ArtifactAuditFinding",
@@ -75,6 +76,7 @@ def test_embedded_sdk_exports_only_implemented_boundaries(tmp_path: Path) -> Non
         "LexicalClause",
         "LifecycleChange",
         "LifecycleDelta",
+        "LifecycleResolution",
         "MeasuredCaseResult",
         "MetricDelta",
         "MetricRule",
@@ -127,6 +129,7 @@ def test_embedded_sdk_exports_only_implemented_boundaries(tmp_path: Path) -> Non
         "RuntimeEvaluationExecutionError",
         "RuntimeEvaluationIOError",
         "RuntimeEvaluationProfile",
+        "RuntimeReasonEvidence",
         "SelectedEvidence",
         "StaleGraphError",
         "StaleIndexError",

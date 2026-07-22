@@ -12,15 +12,24 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final, Literal, cast
 
-from praxisledger.evaluation import canonical_json, fingerprint_document
+from praxisledger.evaluation import (
+    CORPUS_SCHEMA_VERSION,
+    REPORT_SCHEMA_VERSION_V2,
+    SNAPSHOT_SCHEMA_VERSION,
+    canonical_json,
+    fingerprint_document,
+)
 from praxisledger.evaluation_adapters import (
+    PROFILE_SCHEMA_VERSION,
     TREATMENTS,
     RuntimeEvaluationError,
     RuntimeEvaluationIOError,
 )
-from praxisledger.evaluation_runtime import EvaluationSuite
+from praxisledger.evaluation_runtime import SUITE_SCHEMA_VERSION, EvaluationSuite
+from praxisledger.reasoning import REASON_POLICY_SCHEMA_VERSION, REASON_RESULT_SCHEMA_VERSION
 
-GATE_POLICY_SCHEMA_VERSION: Final = "praxisledger.evaluation_gate_policy/v1"
+GATE_POLICY_SCHEMA_VERSION_V1: Final = "praxisledger.evaluation_gate_policy/v1"
+GATE_POLICY_SCHEMA_VERSION: Final = "praxisledger.evaluation_gate_policy/v2"
 GATE_RESULT_SCHEMA_VERSION: Final = "praxisledger.evaluation_gate_result/v1"
 _MAX_POLICY_BYTES: Final = 1 * 1024 * 1024
 _MAX_RESULT_BYTES: Final = 2 * 1024 * 1024
@@ -30,6 +39,22 @@ _ID = re.compile(r"^[a-z0-9][a-z0-9._-]{0,127}$")
 _SOURCE_REVISION = re.compile(r"^[0-9a-f]{40}$")
 _CHECK_ID = re.compile(r"^(?:metric|regression)_[0-9]{3}$")
 _AUTHENTICATED_POLICY: Final = object()
+_REQUIRED_V2_SUITE_SCHEMA_VERSIONS: Final[Mapping[str, str]] = {
+    "answer": "praxisledger.answer/v1",
+    "evaluation_corpus": CORPUS_SCHEMA_VERSION,
+    "evaluation_report": REPORT_SCHEMA_VERSION_V2,
+    "evaluation_runtime_profile": PROFILE_SCHEMA_VERSION,
+    "evaluation_snapshot": SNAPSHOT_SCHEMA_VERSION,
+    "evaluation_suite": SUITE_SCHEMA_VERSION,
+    "query": "praxisledger.query/v1",
+    "reason_policy": REASON_POLICY_SCHEMA_VERSION,
+    "reason_request": "praxisledger.reason_request/v1",
+    "reason_result": REASON_RESULT_SCHEMA_VERSION,
+    "retrieval_request": "praxisledger.retrieval_request/v1",
+    "retrieval_result": "praxisledger.retrieval_result/v1",
+    "traversal_request": "praxisledger.traversal_request/v1",
+    "traversal_result": "praxisledger.traversal_result/v1",
+}
 _METRIC_DIRECTIONS: Final[Mapping[str, str]] = {
     "evidence_precision_at_k": "higher",
     "evidence_recall_at_k": "higher",
@@ -97,6 +122,8 @@ class EvaluationGatePolicy:
     rules: tuple[MetricRule, ...]
     regressions: tuple[RegressionRule, ...]
     policy_fingerprint: str
+    schema_version: str = GATE_POLICY_SCHEMA_VERSION
+    required_schema_versions: tuple[tuple[str, str], ...] = ()
     _authentication: object | None = field(
         default=None,
         init=False,
@@ -105,7 +132,7 @@ class EvaluationGatePolicy:
     )
 
     def _body(self) -> dict[str, object]:
-        return {
+        document: dict[str, object] = {
             "corpus_digest": self.corpus_digest,
             "corpus_id": self.corpus_id,
             "latency_mode": self.latency_mode,
@@ -113,9 +140,14 @@ class EvaluationGatePolicy:
             "regressions": [item.as_dict() for item in self.regressions],
             "required_treatments": list(self.required_treatments),
             "rules": [item.as_dict() for item in self.rules],
-            "schema_version": GATE_POLICY_SCHEMA_VERSION,
+            "schema_version": self.schema_version,
             "suite_id": self.suite_id,
         }
+        if self.schema_version == GATE_POLICY_SCHEMA_VERSION:
+            document["required_schema_versions"] = dict(self.required_schema_versions)
+        elif self.required_schema_versions:
+            raise RuntimeEvaluationError("gate policy v1 must not declare required schema versions")
+        return document
 
     def as_dict(self) -> dict[str, object]:
         document = self._body()
@@ -241,30 +273,43 @@ def parse_evaluation_gate_policy(document: object) -> EvaluationGatePolicy:
     """Validate exact treatment binding, directions, latency policy, and fingerprint."""
 
     root = _object(document, "policy")
-    _keys(
-        root,
-        {
-            "schema_version",
-            "policy_id",
-            "corpus_id",
-            "corpus_digest",
-            "suite_id",
-            "required_treatments",
-            "latency_mode",
-            "rules",
-            "regressions",
-            "policy_fingerprint",
-        },
-        "policy",
-    )
-    if root["schema_version"] != GATE_POLICY_SCHEMA_VERSION:
-        raise RuntimeEvaluationError(
-            f"policy.schema_version must be {GATE_POLICY_SCHEMA_VERSION!r}"
-        )
+    schema_version = root.get("schema_version")
+    required_fields = {
+        "schema_version",
+        "policy_id",
+        "corpus_id",
+        "corpus_digest",
+        "suite_id",
+        "required_treatments",
+        "latency_mode",
+        "rules",
+        "regressions",
+        "policy_fingerprint",
+    }
+    if schema_version == GATE_POLICY_SCHEMA_VERSION:
+        required_fields.add("required_schema_versions")
+    elif schema_version != GATE_POLICY_SCHEMA_VERSION_V1:
+        raise RuntimeEvaluationError("policy.schema_version is not supported")
+    _keys(root, required_fields, "policy")
     policy_id = _pattern(root["policy_id"], _ID, "policy.policy_id")
     corpus_id = _pattern(root["corpus_id"], _ID, "policy.corpus_id")
     corpus_digest = _pattern(root["corpus_digest"], _DIGEST, "policy.corpus_digest")
     suite_id = _pattern(root["suite_id"], _ID, "policy.suite_id")
+    if schema_version == GATE_POLICY_SCHEMA_VERSION:
+        if suite_id != "alpha-runtime-v2":
+            raise RuntimeEvaluationError("gate policy v2 must bind suite_id 'alpha-runtime-v2'")
+        required_schema_versions = _string_map(
+            root["required_schema_versions"],
+            "policy.required_schema_versions",
+        )
+        if required_schema_versions != _REQUIRED_V2_SUITE_SCHEMA_VERSIONS:
+            raise RuntimeEvaluationError(
+                "gate policy v2 required schema versions differ from the runtime suite"
+            )
+    else:
+        if suite_id != "alpha-runtime-v1":
+            raise RuntimeEvaluationError("gate policy v1 must bind suite_id 'alpha-runtime-v1'")
+        required_schema_versions = {}
     treatment_values = _array(root["required_treatments"], "policy.required_treatments", 20)
     treatments = tuple(
         _string(item, "policy.required_treatments[]", 200) for item in treatment_values
@@ -313,6 +358,8 @@ def parse_evaluation_gate_policy(document: object) -> EvaluationGatePolicy:
         rules=rules,
         regressions=regressions,
         policy_fingerprint=supplied,
+        schema_version=cast(str, schema_version),
+        required_schema_versions=tuple(sorted(required_schema_versions.items())),
     )
     object.__setattr__(policy, "_authentication", _AUTHENTICATED_POLICY)
     return policy
@@ -329,6 +376,14 @@ def evaluate_evaluation_gate(
         or policy.suite_id != suite.suite_id
     ):
         raise RuntimeEvaluationError("gate policy does not bind the supplied suite")
+    if policy.schema_version == GATE_POLICY_SCHEMA_VERSION and (
+        policy.required_schema_versions != suite.schema_versions
+        or policy.required_schema_versions
+        != tuple(sorted(_REQUIRED_V2_SUITE_SCHEMA_VERSIONS.items()))
+    ):
+        raise RuntimeEvaluationError(
+            "gate policy required schema versions do not bind the supplied suite"
+        )
     if policy.required_treatments != tuple(report.treatment for report in suite.reports):
         raise RuntimeEvaluationError("gate policy treatment order differs from suite")
     if not suite._is_parser_authenticated():
@@ -685,6 +740,18 @@ def _object(value: object, path: str) -> dict[str, Any]:
     if not isinstance(value, dict) or not all(isinstance(key, str) for key in value):
         raise RuntimeEvaluationError(f"{path} must be an object")
     return cast(dict[str, Any], value)
+
+
+def _string_map(value: object, path: str) -> dict[str, str]:
+    root = _object(value, path)
+    if not 1 <= len(root) <= 100:
+        raise RuntimeEvaluationError(f"{path} must contain 1 to 100 entries")
+    values: dict[str, str] = {}
+    for key, item in root.items():
+        if not 1 <= len(key) <= 200:
+            raise RuntimeEvaluationError(f"{path} keys must contain 1 to 200 characters")
+        values[key] = _string(item, f"{path}.{key}", 200)
+    return values
 
 
 def _array(value: object, path: str, maximum: int) -> list[Any]:

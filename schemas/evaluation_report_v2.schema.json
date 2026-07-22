@@ -1,0 +1,239 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.praxisledger.dev/v2/evaluation_report.schema.json",
+  "title": "PraxisLedger Evaluation Report v2",
+  "description": "Reproducible aggregate and per-case evidence with structural correctness labels.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version", "adapter", "corpus_id", "corpus_digest", "ledger_snapshot_digests",
+    "case_outcomes", "metrics", "provenance", "report_fingerprint"
+  ],
+  "properties": {
+    "schema_version": {"const": "praxisledger.evaluation_report/v2"},
+    "adapter": {
+      "type": "object", "additionalProperties": false,
+      "required": ["name", "version"],
+      "properties": {
+        "name": {"type": "string", "minLength": 1, "maxLength": 200},
+        "version": {"type": "string", "minLength": 1, "maxLength": 200}
+      }
+    },
+    "corpus_id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$"},
+    "corpus_digest": {"$ref": "#/$defs/digest"},
+    "ledger_snapshot_digests": {
+      "type": "object", "minProperties": 1, "maxProperties": 1000,
+      "propertyNames": {"pattern": "^case_[a-z0-9][a-z0-9._-]{0,127}$"},
+      "additionalProperties": {"$ref": "#/$defs/digest"}
+    },
+    "case_outcomes": {
+      "type": "array", "minItems": 1, "maxItems": 1000, "uniqueItems": true,
+      "items": {"$ref": "#/$defs/caseOutcome"}
+    },
+    "metrics": {
+      "$ref": "https://schemas.praxisledger.dev/v1/evaluation_report.schema.json#/$defs/metrics"
+    },
+    "provenance": {"$ref": "#/$defs/provenance"},
+    "report_fingerprint": {"$ref": "#/$defs/digest"}
+  },
+  "$defs": {
+    "digest": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+    "evidenceId": {
+      "type": "string",
+      "pattern": "^evt_[a-z0-9][a-z0-9._-]{0,127}#obs_[a-z0-9][a-z0-9._-]{0,127}$"
+    },
+    "probability": {"type": "number", "minimum": 0, "maximum": 1},
+    "nullableBoolean": {"type": ["boolean", "null"]},
+    "stringMap": {
+      "type": "object", "minProperties": 1, "maxProperties": 100,
+      "propertyNames": {"minLength": 1, "maxLength": 200},
+      "additionalProperties": {"type": "string", "minLength": 1, "maxLength": 200}
+    },
+    "caseOutcome": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "case_id", "case_kind", "query_class", "retrieved_evidence_ids", "answer_status",
+        "answer_text", "abstention_reason", "cited_evidence_ids", "confidence", "latency_ms",
+        "assessment", "realized_failure_labels"
+      ],
+      "properties": {
+        "case_id": {"type": "string", "pattern": "^case_[a-z0-9][a-z0-9._-]{0,127}$"},
+        "case_kind": {
+          "enum": ["abstention", "contradiction", "negative", "positive", "temporal"]
+        },
+        "query_class": {
+          "enum": [
+            "capability_synthesis", "contradiction_supersession", "fact_recovery",
+            "temporal_state"
+          ]
+        },
+        "retrieved_evidence_ids": {
+          "type": "array", "maxItems": 100, "uniqueItems": true,
+          "items": {"$ref": "#/$defs/evidenceId"}
+        },
+        "answer_status": {"enum": ["abstained", "answered", "no_evidence"]},
+        "answer_text": {"type": "string", "minLength": 1, "maxLength": 10000},
+        "abstention_reason": {
+          "type": ["string", "null"], "minLength": 1, "maxLength": 2000
+        },
+        "cited_evidence_ids": {
+          "type": "array", "maxItems": 100, "uniqueItems": true,
+          "items": {"$ref": "#/$defs/evidenceId"}
+        },
+        "confidence": {"$ref": "#/$defs/probability"},
+        "latency_ms": {"type": "number", "minimum": 0},
+        "assessment": {
+          "type": "object", "additionalProperties": false,
+          "required": ["claim", "temporal_correct", "contradiction_correct", "correct"],
+          "properties": {
+            "claim": {
+              "anyOf": [
+                {
+                  "$ref": "https://schemas.praxisledger.dev/v1/evaluation_report.schema.json#/$defs/claim_assessment"
+                },
+                {"type": "null"}
+              ]
+            },
+            "temporal_correct": {"$ref": "#/$defs/nullableBoolean"},
+            "contradiction_correct": {"$ref": "#/$defs/nullableBoolean"},
+            "correct": {"type": "boolean"}
+          }
+        },
+        "realized_failure_labels": {
+          "type": "array", "maxItems": 6, "uniqueItems": true,
+          "items": {
+            "enum": [
+              "citation_error", "contradiction_error", "incorrect_abstention",
+              "missed_evidence", "temporal_error", "unsupported_claim"
+            ]
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"answer_status": {"const": "answered"}}, "required": ["answer_status"]},
+          "then": {
+            "properties": {
+              "abstention_reason": {"type": "null"},
+              "cited_evidence_ids": {"minItems": 1},
+              "assessment": {
+                "properties": {
+                  "claim": {
+                    "$ref": "https://schemas.praxisledger.dev/v1/evaluation_report.schema.json#/$defs/claim_assessment"
+                  }
+                }
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "abstention_reason": {"type": "string"},
+              "assessment": {"properties": {"claim": {"type": "null"}}}
+            }
+          }
+        },
+        {
+          "if": {"properties": {"answer_status": {"const": "no_evidence"}}, "required": ["answer_status"]},
+          "then": {
+            "properties": {
+              "confidence": {"const": 0},
+              "cited_evidence_ids": {"maxItems": 0}
+            }
+          }
+        },
+        {
+          "if": {"properties": {"query_class": {"const": "temporal_state"}}, "required": ["query_class"]},
+          "then": {
+            "properties": {
+              "assessment": {"properties": {"temporal_correct": {"type": "boolean"}}}
+            }
+          },
+          "else": {
+            "properties": {
+              "assessment": {"properties": {"temporal_correct": {"type": "null"}}}
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {"query_class": {"const": "contradiction_supersession"}},
+            "required": ["query_class"]
+          },
+          "then": {
+            "properties": {
+              "assessment": {"properties": {"contradiction_correct": {"type": "boolean"}}}
+            }
+          },
+          "else": {
+            "properties": {
+              "assessment": {"properties": {"contradiction_correct": {"type": "null"}}}
+            }
+          }
+        }
+      ],
+      "oneOf": [
+        {
+          "properties": {
+            "query_class": {"const": "capability_synthesis"},
+            "case_kind": {"enum": ["abstention", "positive"]}
+          }
+        },
+        {
+          "properties": {
+            "query_class": {"const": "contradiction_supersession"},
+            "case_kind": {"enum": ["abstention", "contradiction"]}
+          }
+        },
+        {
+          "properties": {
+            "query_class": {"const": "fact_recovery"},
+            "case_kind": {"enum": ["negative", "positive"]}
+          }
+        },
+        {
+          "properties": {
+            "query_class": {"const": "temporal_state"},
+            "case_kind": {"enum": ["abstention", "temporal"]}
+          }
+        }
+      ]
+    },
+    "provenance": {
+      "type": "object", "additionalProperties": false,
+      "required": [
+        "source_revision", "schema_versions", "policy_version", "adapter_versions",
+        "environment", "commands", "seed"
+      ],
+      "properties": {
+        "source_revision": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+        "schema_versions": {
+          "type": "object", "maxProperties": 100,
+          "propertyNames": {"minLength": 1, "maxLength": 200},
+          "required": [
+            "answer", "evaluation_corpus", "evaluation_report", "evaluation_snapshot", "query"
+          ],
+          "properties": {
+            "answer": {"const": "praxisledger.answer/v1"},
+            "evaluation_corpus": {"const": "praxisledger.evaluation-corpus/v1"},
+            "evaluation_report": {"const": "praxisledger.evaluation_report/v2"},
+            "evaluation_snapshot": {"const": "praxisledger.evaluation-snapshot/v1"},
+            "query": {"const": "praxisledger.query/v1"}
+          },
+          "additionalProperties": {"type": "string", "minLength": 1, "maxLength": 200}
+        },
+        "policy_version": {"type": "string", "minLength": 1, "maxLength": 200},
+        "adapter_versions": {"$ref": "#/$defs/stringMap"},
+        "environment": {"$ref": "#/$defs/stringMap"},
+        "commands": {
+          "type": "array", "minItems": 1, "maxItems": 100,
+          "items": {
+            "type": "array", "minItems": 1, "maxItems": 100,
+            "items": {"type": "string", "minLength": 1, "maxLength": 10000}
+          }
+        },
+        "seed": {"type": ["integer", "null"]}
+      }
+    }
+  }
+}

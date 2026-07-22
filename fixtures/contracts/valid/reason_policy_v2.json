@@ -1,0 +1,22 @@
+{
+  "schema_version": "praxisledger.reason_policy/v2",
+  "policy_id": "reason_policy_default_v2",
+  "planner_version": "praxisledger.rule-planner/v2",
+  "plans": {
+    "capability_synthesis": ["entity_resolution", "artifact_lookup", "chunk_retrieval", "graph_expansion", "time_filter", "lifecycle_fold", "contradiction_fold", "evidence_aggregation", "claim_derivation", "delta_computation", "answer_compilation", "abstention"],
+    "contradiction_supersession": ["entity_resolution", "artifact_lookup", "chunk_retrieval", "graph_expansion", "time_filter", "lifecycle_fold", "contradiction_fold", "delta_computation", "evidence_aggregation", "claim_derivation", "answer_compilation", "abstention"],
+    "fact_recovery": ["entity_resolution", "artifact_lookup", "chunk_retrieval", "graph_expansion", "time_filter", "lifecycle_fold", "contradiction_fold", "evidence_aggregation", "claim_derivation", "answer_compilation", "abstention"],
+    "temporal_state": ["entity_resolution", "artifact_lookup", "chunk_retrieval", "graph_expansion", "time_filter", "lifecycle_fold", "contradiction_fold", "evidence_aggregation", "claim_derivation", "delta_computation", "answer_compilation", "abstention"]
+  },
+  "bounds": {
+    "max_selected_evidence": 100,
+    "max_source_claims": 100,
+    "max_active_conflicts": 100,
+    "max_context_bytes": 4194304,
+    "max_answer_characters": 10000,
+    "max_graph_depth": 2
+  },
+  "claim_policy": "structured_claims_only",
+  "compression": "identity",
+  "model_adapter": "disabled"
+}

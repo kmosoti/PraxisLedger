@@ -103,16 +103,16 @@ def _query(query_class: str = "fact_recovery", *, minimum_confidence: float | No
 
 def test_policy_request_retrieval_and_fixed_plan_documents_are_canonical() -> None:
     policy = default_reason_policy()
-    assert policy.as_dict() == _load(CONTRACT_FIXTURES / "reason_policy.json")
+    assert policy.as_dict() == _load(CONTRACT_FIXTURES / "reason_policy_v2.json")
     assert (
         policy.policy_fingerprint
-        == "sha256:504dbc6e941b2a7bebc30c06623bd7d5fa1afec1681b3123bf7640b7dfa726cd"
+        == "sha256:7c0bed44b709a3923b45da1506dc1d7c1b6e700a7d41ea51012b1b02d79f127e"
     )
 
     request = parse_reason_request(_request_document())
     assert request.as_dict() == _request_document()
     assert request.query.minimum_confidence is None
-    assert build_reason_plan(request).plan_id == "plan_fact_recovery_v1"
+    assert build_reason_plan(request).plan_id == "plan_fact_recovery_v2"
     assert build_reason_plan(request, policy).policy_fingerprint == policy.policy_fingerprint
 
     invalid_typed = replace(
@@ -659,7 +659,7 @@ def test_failure_document_is_typed_bounded_and_only_echoes_valid_request_ids() -
     assert reasoning_failure_document(
         ReasoningValidationError("invalid"), request_id="rsn_valid"
     ) == {
-        "schema_version": "praxisledger.reason_result/v1",
+        "schema_version": "praxisledger.reason_result/v2",
         "ok": False,
         "request_id": "rsn_valid",
         "error": {"code": "invalid_request", "message": "invalid"},

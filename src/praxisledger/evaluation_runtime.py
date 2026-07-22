@@ -19,8 +19,11 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, Final, cast
 
 from praxisledger.evaluation import (
+    REPORT_SCHEMA_VERSION,
+    REPORT_SCHEMA_VERSION_V2,
     CaseAssessment,
     ClaimAssessment,
+    EvaluationCase,
     EvaluationCorpus,
     EvaluationMetrics,
     EvaluationReport,
@@ -36,6 +39,7 @@ from praxisledger.evaluation import (
 )
 from praxisledger.evaluation_adapters import (
     ADAPTER_VERSION,
+    ADAPTER_VERSION_V1,
     PROFILE_SCHEMA_VERSION,
     TREATMENTS,
     RuntimeCaseIdentity,
@@ -44,6 +48,11 @@ from praxisledger.evaluation_adapters import (
     RuntimeEvaluationIOError,
     RuntimeEvaluationProfile,
     TreatmentName,
+)
+from praxisledger.reasoning import (
+    REASON_POLICY_SCHEMA_VERSION,
+    REASON_RESULT_SCHEMA_VERSION,
+    ReasonResult,
 )
 
 SUITE_SCHEMA_VERSION: Final = "praxisledger.evaluation_suite/v1"
@@ -257,7 +266,7 @@ def run_runtime_evaluation_suite(
                     _require_shared_prepared_identity(baseline_identities, identities)
                 if treatment == "rule-reasoning":
                     final_identities = identities
-                assessments = _assess_run(corpus, run)
+                assessments = _assess_run(corpus, run, adapter)
                 report_environment = dict(environment)
                 report_environment.update(_identity_environment(identities))
                 provenance = ReportProvenance.create(
@@ -276,6 +285,7 @@ def run_runtime_evaluation_suite(
                     provenance,
                     k=10,
                     include_calibration=False,
+                    report_schema_version=REPORT_SCHEMA_VERSION_V2,
                 )
                 reports.append(report)
                 report_documents[treatment] = report.as_dict()
@@ -321,7 +331,7 @@ def run_runtime_evaluation_suite(
             )
             previous_metrics = report.metrics
         provisional = EvaluationSuite(
-            suite_id="alpha-runtime-v1",
+            suite_id="alpha-runtime-v2",
             source_revision=source_revision,
             corpus_id=corpus.corpus_id,
             corpus_digest=corpus.digest,
@@ -407,6 +417,15 @@ def parse_evaluation_suite(
     _keys(root, required, "suite")
     if root["schema_version"] != SUITE_SCHEMA_VERSION:
         raise RuntimeEvaluationError(f"suite.schema_version must be {SUITE_SCHEMA_VERSION!r}")
+    suite_id = _pattern(root["suite_id"], _ID, "suite.suite_id")
+    if suite_id == "alpha-runtime-v1":
+        report_schema_version = REPORT_SCHEMA_VERSION
+        adapter_contract_version = ADAPTER_VERSION_V1
+    elif suite_id == "alpha-runtime-v2":
+        report_schema_version = REPORT_SCHEMA_VERSION_V2
+        adapter_contract_version = ADAPTER_VERSION
+    else:
+        raise RuntimeEvaluationError("suite.suite_id is not a supported runtime suite")
     if root["corpus_id"] != corpus.corpus_id or root["corpus_digest"] != corpus.digest:
         raise RuntimeEvaluationError("suite corpus identity does not match supplied corpus")
     source_revision = _pattern(root["source_revision"], _SOURCE_REVISION, "suite.source_revision")
@@ -418,8 +437,8 @@ def parse_evaluation_suite(
         profile["fingerprint"], _DIGEST, "suite.runtime_profile.fingerprint"
     )
     schemas = _string_map(root["schema_versions"], "suite.schema_versions")
-    if schemas != _suite_schema_versions():
-        raise RuntimeEvaluationError("suite schema versions differ from the v1 runtime suite")
+    if schemas != _suite_schema_versions(report_schema_version):
+        raise RuntimeEvaluationError("suite schema versions differ from its runtime suite")
     environment = _string_map(root["environment"], "suite.environment")
     if set(environment) != {
         "corpus_file_digest",
@@ -481,13 +500,15 @@ def parse_evaluation_suite(
         if report.provenance.source_revision != source_revision:
             raise RuntimeEvaluationError("suite reports do not share source revision")
         expected_adapter_version = (
-            f"{ADAPTER_VERSION}+{profile_fingerprint.removeprefix('sha256:')[:16]}"
+            f"{adapter_contract_version}+{profile_fingerprint.removeprefix('sha256:')[:16]}"
         )
         if report.adapter_version != expected_adapter_version:
             raise RuntimeEvaluationError(
                 "suite report adapter version differs from runtime profile"
             )
-        if report.provenance.schema_versions != tuple(sorted(_report_schema_versions().items())):
+        if report.provenance.schema_versions != tuple(
+            sorted(_report_schema_versions(report_schema_version).items())
+        ):
             raise RuntimeEvaluationError("suite report schema versions differ")
         if report.provenance.policy_version != profile_fingerprint:
             raise RuntimeEvaluationError("suite report policy version differs from runtime profile")
@@ -550,7 +571,7 @@ def parse_evaluation_suite(
     if fingerprint_document(body) != supplied_fingerprint:
         raise RuntimeEvaluationError("suite fingerprint does not match its body")
     suite = EvaluationSuite(
-        suite_id=_pattern(root["suite_id"], _ID, "suite.suite_id"),
+        suite_id=suite_id,
         source_revision=source_revision,
         corpus_id=corpus.corpus_id,
         corpus_digest=corpus.digest,
@@ -567,7 +588,13 @@ def parse_evaluation_suite(
     return _mark_evaluation_suite_authenticated(suite)
 
 
-def _assess_run(corpus: EvaluationCorpus, run: EvaluationRun) -> tuple[CaseAssessment, ...]:
+def _assess_run(
+    corpus: EvaluationCorpus,
+    run: EvaluationRun,
+    adapter: RuntimeEvaluationAdapter | None = None,
+) -> tuple[CaseAssessment, ...]:
+    """Assess outputs only after execution, structurally for authenticated v2 reasoning."""
+
     result_by_case = {item.result.case_id: item.result for item in run.measured_results}
     values: list[CaseAssessment] = []
     for case in corpus.cases:
@@ -582,27 +609,49 @@ def _assess_run(corpus: EvaluationCorpus, run: EvaluationRun) -> tuple[CaseAsses
             and cited <= set(case.snapshot_evidence_ids)
             and (not case.required_citations or expected <= cited)
         )
-        answer_correct = (
+        literal_answer_correct = (
             result.answer_status == "answered"
             and case.expected_answer_text is not None
             and normalized_match(result.answer_text, case.expected_answer_text) == 1.0
         )
+        structural_answer_support = literal_answer_correct
+        structural_outcome = literal_answer_correct
+        if adapter is not None and adapter.treatment == "rule-reasoning":
+            evidence = adapter.reason_evidence(case.case_id)
+            if evidence.case_result != result:
+                raise RuntimeEvaluationError(
+                    f"case {case.case_id!r} result differs from authenticated reasoning projection"
+                )
+            structural_answer_support, structural_outcome = _assess_reason_result(
+                case,
+                evidence.reason_result,
+                expected=expected,
+                retrieved=retrieved,
+                cited=cited,
+            )
         if result.answer_status == "answered":
             outcome_correct = (
-                disposition_correct and evidence_correct and citations_support and answer_correct
+                disposition_correct
+                and evidence_correct
+                and citations_support
+                and structural_outcome
             )
         else:
             outcome_correct = (
                 disposition_correct
                 and evidence_correct
-                and result.abstention_reason in case.allowed_abstention_reasons
+                and (
+                    structural_outcome
+                    if adapter is not None and adapter.treatment == "rule-reasoning"
+                    else result.abstention_reason in case.allowed_abstention_reasons
+                )
             )
         claim = None
         if result.answer_status == "answered":
             claim = ClaimAssessment(
                 claim_id=f"claim_{case.case_id.removeprefix('case_')}",
                 claim_text=result.answer_text,
-                supported=answer_correct and evidence_correct and citations_support,
+                supported=structural_answer_support and evidence_correct and citations_support,
             )
         values.append(
             CaseAssessment(
@@ -612,10 +661,141 @@ def _assess_run(corpus: EvaluationCorpus, run: EvaluationRun) -> tuple[CaseAsses
                 contradiction_correct=(
                     outcome_correct if case.evaluate_contradiction_correctness else None
                 ),
-                correct=None,
+                correct=(None if adapter is None else outcome_correct),
             )
         )
     return tuple(values)
+
+
+def _assess_reason_result(
+    case: EvaluationCase,
+    reason: ReasonResult,
+    *,
+    expected: set[str],
+    retrieved: set[str],
+    cited: set[str],
+) -> tuple[bool, bool]:
+    """Return complete-answer support and outcome correctness from replayed structure."""
+
+    if reason.policy.result_schema_version != REASON_RESULT_SCHEMA_VERSION:
+        raise RuntimeEvaluationError("rule reasoning assessment requires reason-result/v2")
+    basis = reason.answer_basis
+    if basis is None:
+        raise RuntimeEvaluationError("rule reasoning result has no structural answer basis")
+    case_kind = case.case_kind
+    query_class = case.query_class
+    expected_code = {
+        ("abstention", "capability_synthesis"): "abstained_low_confidence",
+        ("abstention", "contradiction_supersession"): "abstained_active_conflict",
+        ("abstention", "temporal_state"): "abstained_temporal_absence",
+        ("contradiction", "contradiction_supersession"): "answered_supersession",
+        ("negative", "fact_recovery"): "no_evidence",
+        ("positive", "capability_synthesis"): "answered_claims",
+        ("positive", "fact_recovery"): "answered_claims",
+        ("temporal", "temporal_state"): "answered_temporal_claims",
+    }.get((case_kind, query_class))
+    if expected_code is None:
+        raise RuntimeEvaluationError(f"case {case.case_id!r} has no structural outcome policy")
+
+    source_claims = {cast(str, claim["claim_id"]): claim for claim in reason.source_claims}
+    source_claim_ids = set(source_claims)
+    answer = reason.answer
+    answer_citations = {
+        f"{event_id}#{observation_id}" for event_id, observation_id, _ in answer.citations
+    }
+    projected_answer_citations = answer_citations & set(case.snapshot_evidence_ids)
+    claim_references: set[str] = set()
+    for claim in source_claims.values():
+        for reference in cast(list[dict[str, object]], claim["evidence_refs"]):
+            claim_references.add(
+                f"{cast(str, reference['event_id'])}#{cast(str, reference['observation_id'])}"
+            )
+
+    projection_is_bound = (
+        projected_answer_citations == cited
+        and cited <= retrieved
+        and tuple(sorted(source_claim_ids)) == basis.source_claim_ids
+        and (
+            set(answer.derived_claim_ids) == source_claim_ids
+            if answer.status == "answered"
+            else not answer.derived_claim_ids
+        )
+    )
+    code_is_correct = basis.outcome_code == expected_code
+    status_by_code = (
+        "answered"
+        if basis.outcome_code.startswith("answered_")
+        else "no_evidence"
+        if basis.outcome_code == "no_evidence"
+        else "abstained"
+    )
+    disposition_is_bound = answer.status == status_by_code
+
+    condition_is_present = False
+    if basis.outcome_code == "abstained_low_confidence":
+        threshold = reason.request.query.minimum_confidence
+        condition_is_present = bool(
+            threshold is not None
+            and source_claims
+            and min(float(claim["confidence"]) for claim in source_claims.values()) < threshold
+        )
+    elif basis.outcome_code == "abstained_active_conflict":
+        condition_is_present = bool(reason.active_conflicts and source_claims)
+    elif basis.outcome_code == "abstained_temporal_absence":
+        condition_is_present = bool(
+            not source_claims
+            and reason.request.query.as_of is not None
+            and _reason_has_temporal_candidates(reason)
+        )
+    elif basis.outcome_code == "no_evidence":
+        condition_is_present = not source_claims and not reason.selected_evidence
+    elif basis.outcome_code == "answered_supersession":
+        condition_is_present = bool(
+            len(basis.lifecycle_resolutions) == 1
+            and len(source_claims) == 2
+            and expected <= claim_references
+            and expected <= answer_citations
+            and not reason.active_conflicts
+        )
+    elif basis.outcome_code == "answered_temporal_claims":
+        as_of = reason.request.query.as_of
+        condition_is_present = bool(
+            as_of
+            and source_claims
+            and answer.text.startswith(f"At {as_of}, ")
+            and expected <= claim_references
+            and expected <= answer_citations
+            and not reason.active_conflicts
+        )
+    elif basis.outcome_code == "answered_claims":
+        condition_is_present = bool(
+            source_claims
+            and expected <= claim_references
+            and expected <= answer_citations
+            and not reason.active_conflicts
+        )
+
+    supported = bool(
+        answer.status == "answered"
+        and projection_is_bound
+        and expected <= claim_references
+        and expected <= answer_citations
+    )
+    correct = bool(
+        code_is_correct and disposition_is_bound and projection_is_bound and condition_is_present
+    )
+    return supported, correct
+
+
+def _reason_has_temporal_candidates(reason: ReasonResult) -> bool:
+    if reason.retrieval_result_json is not None:
+        retrieval = cast(dict[str, object], json.loads(reason.retrieval_result_json))
+        if cast(list[object], retrieval["hits"]):
+            return True
+    if reason.traversal_result_json is not None:
+        traversal = cast(dict[str, object], json.loads(reason.traversal_result_json))
+        return bool(cast(list[object], traversal["claims"]))
+    return False
 
 
 def _gold_free_tasks(corpus: EvaluationCorpus) -> tuple[EvaluationTask, ...]:
@@ -732,24 +912,37 @@ def _identity_environment(
     return values
 
 
-def _report_schema_versions() -> dict[str, str]:
-    return {
+def _report_schema_versions(
+    report_schema_version: str = REPORT_SCHEMA_VERSION_V2,
+) -> dict[str, str]:
+    values = {
         "answer": "praxisledger.answer/v1",
         "evaluation_corpus": "praxisledger.evaluation-corpus/v1",
-        "evaluation_report": "praxisledger.evaluation_report/v1",
+        "evaluation_report": report_schema_version,
         "evaluation_snapshot": "praxisledger.evaluation-snapshot/v1",
         "query": "praxisledger.query/v1",
         "reason_request": "praxisledger.reason_request/v1",
-        "reason_result": "praxisledger.reason_result/v1",
+        "reason_result": (
+            REASON_RESULT_SCHEMA_VERSION
+            if report_schema_version == REPORT_SCHEMA_VERSION_V2
+            else "praxisledger.reason_result/v1"
+        ),
         "retrieval_request": "praxisledger.retrieval_request/v1",
         "retrieval_result": "praxisledger.retrieval_result/v1",
         "traversal_request": "praxisledger.traversal_request/v1",
         "traversal_result": "praxisledger.traversal_result/v1",
     }
+    if report_schema_version == REPORT_SCHEMA_VERSION_V2:
+        values["reason_policy"] = REASON_POLICY_SCHEMA_VERSION
+    elif report_schema_version != REPORT_SCHEMA_VERSION:
+        raise RuntimeEvaluationError("unsupported runtime report schema version")
+    return values
 
 
-def _suite_schema_versions() -> dict[str, str]:
-    values = _report_schema_versions()
+def _suite_schema_versions(
+    report_schema_version: str = REPORT_SCHEMA_VERSION_V2,
+) -> dict[str, str]:
+    values = _report_schema_versions(report_schema_version)
     values.update(
         {
             "evaluation_runtime_profile": PROFILE_SCHEMA_VERSION,

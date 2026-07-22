@@ -38,7 +38,8 @@ flowchart LR
 Given the same canonical events, accepted schema versions, and projection code, graph state and
 answers are replayable. PL-06 records the request, fixed plan and policy, retrieval and traversal
 outputs, selected evidence, structured claims, conflict and lifecycle state, identity context,
-answer, and fingerprints in an immutable SQLite execution capsule. Replay revalidates the capsule,
+answer, replay-derived v2 outcome/lifecycle basis, and fingerprints in an immutable SQLite
+execution capsule. Replay revalidates the capsule,
 including nested retrieval/traversal contracts, identities, and self-fingerprints, and reruns pure
 answer compilation without requiring an older graph or lexical index. Model execution is disabled
 and recorded as `null`.
@@ -49,6 +50,11 @@ ordinary ingest, index, graph, retrieval, traversal, and reason operations. Each
 retains its runtime identities; an ordered suite binds the reports, exact source, semantic and
 physical corpus digests, profile, commands, and environment. Gate policy and result contracts sit
 outside the ledger and never write evaluation judgments back as observations.
+
+The post-run v2 assessor requires the adapter output to equal its replay-authenticated reasoning
+projection before checking structured claim support, citations, temporal state, conflicts, and
+lifecycle resolution. Gold answer prose remains a diagnostic input to exact-match metrics, not an
+executable template.
 
 ## Intended runtime boundaries
 

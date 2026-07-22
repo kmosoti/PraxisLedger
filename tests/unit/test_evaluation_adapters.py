@@ -123,6 +123,25 @@ def test_every_fixed_treatment_executes_real_ledger_boundaries(
             if treatment == "rule-reasoning":
                 assert all(item.reason_plan_fingerprint is not None for item in identities)
                 assert all(item.reason_result_fingerprint is not None for item in identities)
+                expected_codes = {
+                    "case_001": "abstained_low_confidence",
+                    "case_002": "answered_claims",
+                    "case_003": "abstained_active_conflict",
+                    "case_004": "answered_supersession",
+                    "case_005": "no_evidence",
+                    "case_006": "answered_claims",
+                    "case_007": "abstained_temporal_absence",
+                    "case_008": "answered_temporal_claims",
+                }
+                for measured in run.measured_results:
+                    evidence = adapter.reason_evidence(measured.result.case_id)
+                    assert evidence.case_result == measured.result
+                    assert evidence.reason_result.answer_basis is not None
+                    assert (
+                        evidence.reason_result.answer_basis.outcome_code
+                        == expected_codes[measured.result.case_id]
+                    )
+                assert adapter.reason_evidence("case_006").reason_result.traversal_result_json
             else:
                 assert all(item.reason_plan_fingerprint is None for item in identities)
             assert adapter.treatment == treatment

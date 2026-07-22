@@ -1,0 +1,67 @@
+{
+  "schema_version": "praxisledger.evaluation_report/v2",
+  "adapter": {
+    "name": "contract-fixture",
+    "version": "praxisledger.runtime-evaluation-adapter/v2+0000000000000000"
+  },
+  "corpus_id": "praxisledger-alpha-v1",
+  "corpus_digest": "sha256:d9bff3f32fdd8ad9a714e32412098cbea126c59edac5e30292c4a22cbbbc7886",
+  "ledger_snapshot_digests": {
+    "case_fixture": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "case_outcomes": [
+    {
+      "case_id": "case_fixture",
+      "case_kind": "negative",
+      "query_class": "fact_recovery",
+      "retrieved_evidence_ids": [],
+      "answer_status": "no_evidence",
+      "answer_text": "No qualifying evidence was found.",
+      "abstention_reason": "No qualifying evidence was found.",
+      "cited_evidence_ids": [],
+      "confidence": 0,
+      "latency_ms": 0,
+      "assessment": {
+        "claim": null,
+        "temporal_correct": null,
+        "contradiction_correct": null,
+        "correct": true
+      },
+      "realized_failure_labels": []
+    }
+  ],
+  "metrics": {
+    "case_count": 1,
+    "cutoff_k": 10,
+    "evidence_precision_at_k": 1,
+    "evidence_recall_at_k": null,
+    "exact_match_rate": null,
+    "normalized_match_rate": null,
+    "latency": {"count": 1, "p50_ms": 0, "p95_ms": 0},
+    "unsupported_claim_rate": null,
+    "temporal_correctness_rate": null,
+    "contradiction_correctness_rate": null,
+    "abstention_correctness_rate": 1,
+    "citation_integrity_rate": 1,
+    "calibration_case_count": 0,
+    "brier_score": null,
+    "confidence_accuracy_gap": null,
+    "reliability_bins": null
+  },
+  "provenance": {
+    "source_revision": "0000000000000000000000000000000000000000",
+    "schema_versions": {
+      "answer": "praxisledger.answer/v1",
+      "evaluation_corpus": "praxisledger.evaluation-corpus/v1",
+      "evaluation_report": "praxisledger.evaluation_report/v2",
+      "evaluation_snapshot": "praxisledger.evaluation-snapshot/v1",
+      "query": "praxisledger.query/v1"
+    },
+    "policy_version": "contract-fixture/v2",
+    "adapter_versions": {"contract-fixture": "v2"},
+    "environment": {"python": "3.14"},
+    "commands": [["uv", "run", "pytest"]],
+    "seed": null
+  },
+  "report_fingerprint": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+}

@@ -26,11 +26,15 @@ from praxisledger.retrieval import (
     parse_retrieval_request,
 )
 
-REASON_POLICY_SCHEMA_VERSION: Final = "praxisledger.reason_policy/v1"
+REASON_POLICY_SCHEMA_VERSION_V1: Final = "praxisledger.reason_policy/v1"
+REASON_POLICY_SCHEMA_VERSION: Final = "praxisledger.reason_policy/v2"
 REASON_REQUEST_SCHEMA_VERSION: Final = "praxisledger.reason_request/v1"
-REASON_RESULT_SCHEMA_VERSION: Final = "praxisledger.reason_result/v1"
-PLANNER_VERSION: Final = "praxisledger.rule-planner/v1"
-DEFAULT_POLICY_ID: Final = "reason_policy_default_v1"
+REASON_RESULT_SCHEMA_VERSION_V1: Final = "praxisledger.reason_result/v1"
+REASON_RESULT_SCHEMA_VERSION: Final = "praxisledger.reason_result/v2"
+PLANNER_VERSION_V1: Final = "praxisledger.rule-planner/v1"
+PLANNER_VERSION: Final = "praxisledger.rule-planner/v2"
+DEFAULT_POLICY_ID_V1: Final = "reason_policy_default_v1"
+DEFAULT_POLICY_ID: Final = "reason_policy_default_v2"
 MAX_REASON_RESULT_BYTES: Final = 16 * 1024 * 1024
 MAX_SELECTED_EVIDENCE: Final = 100
 MAX_SOURCE_CLAIMS: Final = 100
@@ -62,6 +66,19 @@ type QueryClass = Literal[
 ]
 type RetrievalMode = Literal["exact", "graph", "lexical", "temporal"]
 type AnswerStatus = Literal["abstained", "answered", "no_evidence"]
+type OutcomeCode = Literal[
+    "abstained_active_conflict",
+    "abstained_incompatible_claims",
+    "abstained_low_confidence",
+    "abstained_no_structured_claim",
+    "abstained_query_multiplicity",
+    "abstained_temporal_absence",
+    "abstained_unsupported_claim_template",
+    "answered_claims",
+    "answered_supersession",
+    "answered_temporal_claims",
+    "no_evidence",
+]
 type OperatorName = Literal[
     "entity_resolution",
     "artifact_lookup",
@@ -84,6 +101,19 @@ _QUERY_CLASSES: Final[tuple[QueryClass, ...]] = (
     "temporal_state",
 )
 _MODE_ORDER: Final[tuple[RetrievalMode, ...]] = ("exact", "lexical", "graph", "temporal")
+_OUTCOME_CODES: Final[tuple[OutcomeCode, ...]] = (
+    "abstained_active_conflict",
+    "abstained_incompatible_claims",
+    "abstained_low_confidence",
+    "abstained_no_structured_claim",
+    "abstained_query_multiplicity",
+    "abstained_temporal_absence",
+    "abstained_unsupported_claim_template",
+    "answered_claims",
+    "answered_supersession",
+    "answered_temporal_claims",
+    "no_evidence",
+)
 _PLANS: Final[dict[QueryClass, tuple[OperatorName, ...]]] = {
     "fact_recovery": (
         "entity_resolution",
@@ -243,8 +273,11 @@ class ReasonRequest:
 class ReasonPolicy:
     """Inspection-only built-in rule policy; callers cannot submit a replacement."""
 
+    schema_version: str = REASON_POLICY_SCHEMA_VERSION
     policy_id: str = DEFAULT_POLICY_ID
     planner_version: str = PLANNER_VERSION
+    result_schema_version: str = REASON_RESULT_SCHEMA_VERSION
+    plan_version: int = 2
     max_selected_evidence: int = MAX_SELECTED_EVIDENCE
     max_source_claims: int = MAX_SOURCE_CLAIMS
     max_active_conflicts: int = MAX_ACTIVE_CONFLICTS
@@ -253,7 +286,7 @@ class ReasonPolicy:
 
     def as_dict(self) -> dict[str, Any]:
         return {
-            "schema_version": REASON_POLICY_SCHEMA_VERSION,
+            "schema_version": self.schema_version,
             "policy_id": self.policy_id,
             "planner_version": self.planner_version,
             "plans": {name: list(_PLANS[name]) for name in _QUERY_CLASSES},
@@ -269,6 +302,10 @@ class ReasonPolicy:
             "compression": "identity",
             "model_adapter": "disabled",
         }
+
+    @property
+    def is_v2(self) -> bool:
+        return self.schema_version == REASON_POLICY_SCHEMA_VERSION
 
     @property
     def policy_fingerprint(self) -> str:
@@ -368,6 +405,45 @@ class LifecycleDelta:
         return document
 
 
+@dataclass(frozen=True, order=True, slots=True)
+class LifecycleResolution:
+    """One prior-to-replacement claim pair used by answer compilation."""
+
+    prior_claim_id: str
+    replacement_claim_id: str
+    effective_at: str
+    evidence_refs: tuple[tuple[str, str], ...]
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "effective_at": self.effective_at,
+            "evidence_refs": [
+                {"event_id": event_id, "observation_id": observation_id}
+                for event_id, observation_id in self.evidence_refs
+            ],
+            "prior_claim_id": self.prior_claim_id,
+            "replacement_claim_id": self.replacement_claim_id,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class AnswerBasis:
+    """Replay-authenticated structural basis for one v2 answer disposition."""
+
+    outcome_code: OutcomeCode
+    source_claim_ids: tuple[str, ...]
+    lifecycle_resolutions: tuple[LifecycleResolution, ...] = ()
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "lifecycle_resolutions": [
+                resolution.as_dict() for resolution in self.lifecycle_resolutions
+            ],
+            "outcome_code": self.outcome_code,
+            "source_claim_ids": list(self.source_claim_ids),
+        }
+
+
 @dataclass(frozen=True, slots=True)
 class ReasonPlan:
     """Closed plan selected only from query class and built-in policy."""
@@ -377,6 +453,7 @@ class ReasonPlan:
     operators: tuple[OperatorName, ...]
     policy_fingerprint: str
     requested_modes: tuple[RetrievalMode, ...]
+    planner_version: str
 
     @property
     def plan_fingerprint(self) -> str:
@@ -388,7 +465,7 @@ class ReasonPlan:
             "query_class": self.query_class,
             "operators": list(self.operators),
             "requested_modes": list(self.requested_modes),
-            "planner_version": PLANNER_VERSION,
+            "planner_version": self.planner_version,
             "policy_fingerprint": self.policy_fingerprint,
         }
         if include_fingerprint:
@@ -456,6 +533,7 @@ class ReasonResult:
     pre_compression_context: ContextRecord
     post_compression_context: ContextRecord
     answer: AnswerEnvelope
+    answer_basis: AnswerBasis | None = None
 
     @property
     def source_claims(self) -> tuple[dict[str, Any], ...]:
@@ -467,7 +545,7 @@ class ReasonResult:
 
     def _document(self, *, include_fingerprint: bool) -> dict[str, Any]:
         document: dict[str, Any] = {
-            "schema_version": REASON_RESULT_SCHEMA_VERSION,
+            "schema_version": self.policy.result_schema_version,
             "ok": True,
             "execution_id": self.execution_id,
             "ledger_revision": self.ledger_revision,
@@ -499,6 +577,12 @@ class ReasonResult:
             "answer": self.answer.as_dict(),
             "model_execution": None,
         }
+        if self.policy.is_v2:
+            if self.answer_basis is None:
+                raise ReasoningValidationError("v2 reason result has no answer basis")
+            document["answer_basis"] = self.answer_basis.as_dict()
+        elif self.answer_basis is not None:
+            raise ReasoningValidationError("v1 reason result must not contain an answer basis")
         if include_fingerprint:
             document["result_fingerprint"] = self.result_fingerprint
         return document
@@ -514,16 +598,28 @@ class ReasonResult:
 
 
 def default_reason_policy() -> ReasonPolicy:
-    """Return the one built-in, inspection-only policy."""
+    """Return the current built-in, inspection-only policy."""
 
     return ReasonPolicy()
+
+
+def _reason_policy_v1() -> ReasonPolicy:
+    """Return the frozen policy needed only to replay v1 execution capsules."""
+
+    return ReasonPolicy(
+        schema_version=REASON_POLICY_SCHEMA_VERSION_V1,
+        policy_id=DEFAULT_POLICY_ID_V1,
+        planner_version=PLANNER_VERSION_V1,
+        result_schema_version=REASON_RESULT_SCHEMA_VERSION_V1,
+        plan_version=1,
+    )
 
 
 def _validated_reason_policy(policy: ReasonPolicy | None) -> ReasonPolicy:
     selected = default_reason_policy() if policy is None else policy
     if not isinstance(selected, ReasonPolicy):
         raise TypeError("policy must be a ReasonPolicy")
-    if selected != default_reason_policy():
+    if selected not in {default_reason_policy(), _reason_policy_v1()}:
         raise ReasoningValidationError("only the built-in reason policy is supported")
     return selected
 
@@ -595,12 +691,24 @@ def build_reason_plan(request: ReasonRequest, policy: ReasonPolicy | None = None
     canonical_request = parse_reason_request(request.as_dict())
     selected_policy = _validated_reason_policy(policy)
     return ReasonPlan(
-        plan_id=f"plan_{canonical_request.query.query_class}_v1",
+        plan_id=(f"plan_{canonical_request.query.query_class}_v{selected_policy.plan_version}"),
         query_class=canonical_request.query.query_class,
         operators=_PLANS[canonical_request.query.query_class],
         policy_fingerprint=selected_policy.policy_fingerprint,
         requested_modes=canonical_request.query.modes,
+        planner_version=selected_policy.planner_version,
     )
+
+
+def reason_requires_traversal(request: ReasonRequest, policy: ReasonPolicy | None = None) -> bool:
+    """Return the policy-owned graph-dispatch decision for one parsed request."""
+
+    if not isinstance(request, ReasonRequest):
+        raise TypeError("request must be a ReasonRequest")
+    selected_policy = _validated_reason_policy(policy)
+    if {"graph", "temporal"}.intersection(request.query.modes):
+        return True
+    return bool(selected_policy.is_v2 and request.query.as_of and request.query.entity_ids)
 
 
 def traversal_request_document(
@@ -611,8 +719,10 @@ def traversal_request_document(
     if not isinstance(request, ReasonRequest):
         raise TypeError("request must be a ReasonRequest")
     canonical_request = parse_reason_request(request.as_dict())
-    _validated_reason_policy(policy)
+    selected_policy = _validated_reason_policy(policy)
     _pattern(graph_fingerprint, _DIGEST, "graph_fingerprint")
+    if not reason_requires_traversal(canonical_request, selected_policy):
+        raise ReasoningValidationError("the selected reason policy does not require traversal")
     if canonical_request.query.as_of is None or not canonical_request.query.entity_ids:
         raise ReasoningValidationError("graph and temporal reasoning require as_of and entity_ids")
     depth = 2 if canonical_request.query.query_class == "capability_synthesis" else 0
@@ -683,6 +793,7 @@ def build_reason_result(
         raise ReasoningValidationError("retrieval result does not match the declared request")
     _validate_operator_presence(
         canonical_request,
+        selected_policy,
         retrieval_present=retrieval_result is not None,
         traversal_present=traversal_result is not None,
         index_fingerprint=index_fingerprint,
@@ -697,6 +808,7 @@ def build_reason_result(
             traversal_document,
             canonical_request,
             cast(str, graph_fingerprint),
+            selected_policy,
         )
 
     plan = build_reason_plan(canonical_request, selected_policy)
@@ -718,12 +830,14 @@ def build_reason_result(
         selected_policy,
     )
     context = _context_record(selected, selected_policy)
-    answer = _compile_answer(
+    answer, answer_basis = _compile_answer_with_basis(
         execution_id,
         canonical_request.query,
         selected,
         source_claims,
         conflicts,
+        deltas,
+        _has_temporal_candidates(retrieval_result, traversal_result),
         selected_policy,
     )
     result = ReasonResult(
@@ -743,6 +857,7 @@ def build_reason_result(
         pre_compression_context=context,
         post_compression_context=context,
         answer=answer,
+        answer_basis=answer_basis,
     )
     result.as_dict()
     return result
@@ -763,6 +878,15 @@ def _parse_reason_result(document: Mapping[str, object]) -> ReasonResult:
     """Implementation for the replay-specific public error boundary."""
 
     root = _normalized_large_document(document, "reason result")
+    schema_version = root.get("schema_version")
+    if schema_version == REASON_RESULT_SCHEMA_VERSION_V1:
+        policy = _reason_policy_v1()
+        version_fields: set[str] = set()
+    elif schema_version == REASON_RESULT_SCHEMA_VERSION:
+        policy = default_reason_policy()
+        version_fields = {"answer_basis"}
+    else:
+        raise ReasoningReplayMismatchError("stored reason result schema is not supported")
     _keys(
         root,
         required={
@@ -787,15 +911,15 @@ def _parse_reason_result(document: Mapping[str, object]) -> ReasonResult:
             "answer",
             "model_execution",
             "result_fingerprint",
-        },
+        }
+        | version_fields,
         optional=set(),
         path="result",
     )
-    if root["schema_version"] != REASON_RESULT_SCHEMA_VERSION or root["ok"] is not True:
-        raise ReasoningReplayMismatchError("stored reason result is not a successful v1 capsule")
+    if root["ok"] is not True:
+        raise ReasoningReplayMismatchError("stored reason result is not a successful capsule")
     if root["model_execution"] is not None:
-        raise ReasoningReplayMismatchError("v1 default execution must not contain model output")
-    policy = default_reason_policy()
+        raise ReasoningReplayMismatchError("default execution must not contain model output")
     if (
         root["planner_version"] != policy.planner_version
         or root["policy_id"] != policy.policy_id
@@ -820,6 +944,7 @@ def _parse_reason_result(document: Mapping[str, object]) -> ReasonResult:
     traversal_document = _optional_operator_document(operator_results["traversal"], "traversal")
     _validate_operator_presence(
         request,
+        policy,
         retrieval_present=retrieval_document is not None,
         traversal_present=traversal_document is not None,
         index_fingerprint=index_fingerprint,
@@ -832,6 +957,7 @@ def _parse_reason_result(document: Mapping[str, object]) -> ReasonResult:
             traversal_document,
             request,
             cast(str, graph_fingerprint),
+            policy,
         )
     retrieval_json = None if retrieval_document is None else canonical_json(retrieval_document)
     traversal_json = None if traversal_document is None else canonical_json(traversal_document)
@@ -858,6 +984,7 @@ def _parse_reason_result(document: Mapping[str, object]) -> ReasonResult:
         conflicts,
         deltas,
         request,
+        policy,
     )
     context = _context_record(selected, policy)
     if root["pre_compression_context"] != context.as_dict():
@@ -865,11 +992,27 @@ def _parse_reason_result(document: Mapping[str, object]) -> ReasonResult:
     if root["post_compression_context"] != context.as_dict():
         raise ReasoningReplayMismatchError("stored post-compression context is not identity output")
     answer = _parse_answer(root["answer"])
-    recomputed = _compile_answer(
-        execution_id, request.query, selected, source_claims, conflicts, policy
+    answer_basis = (
+        None
+        if not policy.is_v2
+        else _parse_answer_basis(root["answer_basis"], source_claims, deltas)
+    )
+    recomputed, recomputed_basis = _compile_answer_with_basis(
+        execution_id,
+        request.query,
+        selected,
+        source_claims,
+        conflicts,
+        deltas,
+        _stored_temporal_candidates(retrieval_document, traversal_document),
+        policy,
     )
     if answer.as_dict() != recomputed.as_dict():
         raise ReasoningReplayMismatchError("stored answer does not reproduce from its capsule")
+    if answer_basis != recomputed_basis:
+        raise ReasoningReplayMismatchError(
+            "stored answer basis does not reproduce from its capsule"
+        )
     result = ReasonResult(
         execution_id=execution_id,
         ledger_revision=ledger_revision,
@@ -887,6 +1030,7 @@ def _parse_reason_result(document: Mapping[str, object]) -> ReasonResult:
         pre_compression_context=context,
         post_compression_context=context,
         answer=answer,
+        answer_basis=answer_basis,
     )
     supplied = _pattern(root["result_fingerprint"], _DIGEST, "result.result_fingerprint")
     if supplied != result.result_fingerprint:
@@ -1097,6 +1241,7 @@ def _cross_validate_request(
 
 def _validate_operator_presence(
     request: ReasonRequest,
+    policy: ReasonPolicy,
     *,
     retrieval_present: bool,
     traversal_present: bool,
@@ -1104,7 +1249,7 @@ def _validate_operator_presence(
     graph_fingerprint: str | None,
 ) -> None:
     expects_retrieval = request.retrieval_request is not None
-    expects_traversal = bool({"graph", "temporal"}.intersection(request.query.modes))
+    expects_traversal = reason_requires_traversal(request, policy)
     expects_index = "lexical" in request.query.modes
     if retrieval_present != expects_retrieval:
         raise ReasoningValidationError("retrieval operator presence does not match the request")
@@ -1156,6 +1301,7 @@ def _aggregate_execution(
                     select(*reference, operator)
 
     retrieval_refs = set(selected_by_ref)
+    all_claims: dict[str, tuple[dict[str, Any], tuple[tuple[str, str], ...]]] = {}
     active_claims: dict[str, tuple[dict[str, Any], tuple[tuple[str, str], ...]]] = {}
     deltas: list[LifecycleDelta] = []
     if traversal is not None:
@@ -1167,8 +1313,9 @@ def _aggregate_execution(
                 ),
                 "traversal claim evidence_refs",
             )
+            document = _validate_claim_document(item.claim.document())
+            all_claims[item.claim.claim_id] = (document, claim_refs)
             if item.active:
-                document = _validate_claim_document(item.claim.document())
                 active_claims[item.claim.claim_id] = (document, claim_refs)
             for change in item.claim.lifecycle:
                 if request.query.as_of is None or not _at_or_before(
@@ -1236,6 +1383,15 @@ def _aggregate_execution(
                 selected_claim_ids.update(endpoints)
                 changed = True
 
+    if policy.is_v2 and request.query.query_class == "contradiction_supersession":
+        for delta in deltas:
+            if (
+                delta.status == "superseded"
+                and delta.replacement_claim_id in selected_claim_ids
+                and delta.claim_id in all_claims
+            ):
+                selected_claim_ids.add(delta.claim_id)
+
     conflicts = sorted(
         {
             conflict
@@ -1252,13 +1408,14 @@ def _aggregate_execution(
         for event_id, observation_id in conflict.evidence_refs:
             select(event_id, observation_id, "contradiction_fold")
 
-    source_claims = [active_claims[claim_id][0] for claim_id in sorted(selected_claim_ids)]
+    selected_claims = all_claims if policy.is_v2 else active_claims
+    source_claims = [selected_claims[claim_id][0] for claim_id in sorted(selected_claim_ids)]
     if len(source_claims) > policy.max_source_claims:
         raise ReasoningResourceLimitError(
             f"reasoning selected more than {policy.max_source_claims} source claims"
         )
     for claim_id in sorted(selected_claim_ids):
-        for event_id, observation_id in active_claims[claim_id][1]:
+        for event_id, observation_id in selected_claims[claim_id][1]:
             select(event_id, observation_id, "evidence_aggregation")
             select(event_id, observation_id, "claim_derivation")
 
@@ -1284,6 +1441,14 @@ def _aggregate_execution(
     return tuple(selected), tuple(source_claims), tuple(conflicts), tuple(deltas)
 
 
+def _has_temporal_candidates(
+    retrieval: RetrievalResult | None, traversal: TraversalResult | None
+) -> bool:
+    return bool(
+        (retrieval is not None and retrieval.hits) or (traversal is not None and traversal.claims)
+    )
+
+
 def _compile_answer(
     execution_id: str,
     query: Query,
@@ -1291,35 +1456,89 @@ def _compile_answer(
     source_claims: tuple[dict[str, Any], ...],
     conflicts: tuple[ActiveConflict, ...],
     policy: ReasonPolicy,
+    *,
+    deltas: tuple[LifecycleDelta, ...] = (),
+    temporal_candidates: bool = False,
 ) -> AnswerEnvelope:
+    answer, _ = _compile_answer_with_basis(
+        execution_id,
+        query,
+        selected,
+        source_claims,
+        conflicts,
+        deltas,
+        temporal_candidates,
+        policy,
+    )
+    return answer
+
+
+def _compile_answer_with_basis(
+    execution_id: str,
+    query: Query,
+    selected: tuple[SelectedEvidence, ...],
+    source_claims: tuple[dict[str, Any], ...],
+    conflicts: tuple[ActiveConflict, ...],
+    deltas: tuple[LifecycleDelta, ...],
+    temporal_candidates: bool,
+    policy: ReasonPolicy,
+) -> tuple[AnswerEnvelope, AnswerBasis | None]:
     answer_id = f"ans_{execution_id.removeprefix('exec_')}"
     compiled_at = query.as_of or "1970-01-01T00:00:00Z"
     evidence_by_ref = {(item.event_id, item.observation_id): item for item in selected}
+    source_claim_ids = tuple(sorted(cast(str, claim["claim_id"]) for claim in source_claims))
+
+    def basis(
+        outcome_code: OutcomeCode,
+        resolutions: tuple[LifecycleResolution, ...] = (),
+    ) -> AnswerBasis | None:
+        if not policy.is_v2:
+            return None
+        return AnswerBasis(outcome_code, source_claim_ids, resolutions)
+
     if conflicts:
         citations = _claim_citations(source_claims, evidence_by_ref)
         reason = "The selected evidence contains unresolved active contradictions."
-        return _non_answer(answer_id, query, "abstained", reason, citations, compiled_at)
+        return (
+            _non_answer(answer_id, query, "abstained", reason, citations, compiled_at),
+            basis("abstained_active_conflict"),
+        )
     if not source_claims:
+        if policy.is_v2 and query.query_class == "temporal_state" and temporal_candidates:
+            reason = "The snapshot has no evidence for the requested date."
+            return (
+                _non_answer(answer_id, query, "abstained", reason, (), compiled_at),
+                basis("abstained_temporal_absence"),
+            )
         if not selected:
             reason = "No qualifying evidence was found."
-            return _non_answer(answer_id, query, "no_evidence", reason, (), compiled_at)
+            return (
+                _non_answer(answer_id, query, "no_evidence", reason, (), compiled_at),
+                basis("no_evidence"),
+            )
         reason = "Selected evidence contains no supported structured claim."
         citations = tuple(
             (item.event_id, item.observation_id, item.artifact_digest) for item in selected
         )
-        return _non_answer(answer_id, query, "abstained", reason, citations, compiled_at)
+        return (
+            _non_answer(answer_id, query, "abstained", reason, citations, compiled_at),
+            basis("abstained_no_structured_claim"),
+        )
 
     confidences = tuple(float(claim["confidence"]) for claim in source_claims)
     threshold = query.minimum_confidence
     if threshold is not None and min(confidences) < threshold:
         reason = "Selected structured claim support is below the query minimum confidence."
-        return _non_answer(
-            answer_id,
-            query,
-            "abstained",
-            reason,
-            _claim_citations(source_claims, evidence_by_ref),
-            compiled_at,
+        return (
+            _non_answer(
+                answer_id,
+                query,
+                "abstained",
+                reason,
+                _claim_citations(source_claims, evidence_by_ref),
+                compiled_at,
+            ),
+            basis("abstained_low_confidence"),
         )
     propositions: dict[tuple[str, str], set[str]] = {}
     rendered: list[tuple[str, str]] = []
@@ -1334,36 +1553,77 @@ def _compile_answer(
             )
     except ReasoningValidationError:
         reason = "Selected structured claims use an unsupported answer template."
-        return _non_answer(
-            answer_id,
-            query,
-            "abstained",
-            reason,
-            _claim_citations(source_claims, evidence_by_ref),
-            compiled_at,
-        )
-    if any(len(objects) > 1 for objects in propositions.values()):
-        reason = "Selected structured claims contain unresolved incompatible values."
-        return _non_answer(
-            answer_id,
-            query,
-            "abstained",
-            reason,
-            _claim_citations(source_claims, evidence_by_ref),
-            compiled_at,
+        return (
+            _non_answer(
+                answer_id,
+                query,
+                "abstained",
+                reason,
+                _claim_citations(source_claims, evidence_by_ref),
+                compiled_at,
+            ),
+            basis("abstained_unsupported_claim_template"),
         )
     rendered = sorted(set(rendered))
-    if query.query_class != "capability_synthesis" and len(rendered) != 1:
-        reason = "The fixed query-class policy cannot compile multiple structured claims."
-        return _non_answer(
-            answer_id,
-            query,
-            "abstained",
-            reason,
-            _claim_citations(source_claims, evidence_by_ref),
-            compiled_at,
+    rendered_by_id = dict(rendered)
+    resolutions = (
+        _lifecycle_resolutions(source_claims, deltas)
+        if policy.is_v2 and query.query_class == "contradiction_supersession"
+        else ()
+    )
+    if resolutions:
+        if len(resolutions) != 1 or len(rendered) != 2:
+            reason = "The fixed query-class policy cannot compile multiple lifecycle resolutions."
+            return (
+                _non_answer(
+                    answer_id,
+                    query,
+                    "abstained",
+                    reason,
+                    _claim_citations(source_claims, evidence_by_ref),
+                    compiled_at,
+                ),
+                basis("abstained_query_multiplicity", resolutions),
+            )
+        resolution = resolutions[0]
+        prior = rendered_by_id[resolution.prior_claim_id]
+        replacement = rendered_by_id[resolution.replacement_claim_id]
+        prefix = f"At {query.as_of}, " if query.as_of is not None else ""
+        text = f"{prefix}{replacement} Superseded prior claim: {prior}"
+        outcome_code: OutcomeCode = "answered_supersession"
+    elif any(len(objects) > 1 for objects in propositions.values()):
+        reason = "Selected structured claims contain unresolved incompatible values."
+        return (
+            _non_answer(
+                answer_id,
+                query,
+                "abstained",
+                reason,
+                _claim_citations(source_claims, evidence_by_ref),
+                compiled_at,
+            ),
+            basis("abstained_incompatible_claims"),
         )
-    text = "\n".join(sentence for _, sentence in rendered)
+    elif query.query_class != "capability_synthesis" and len(rendered) != 1:
+        reason = "The fixed query-class policy cannot compile multiple structured claims."
+        return (
+            _non_answer(
+                answer_id,
+                query,
+                "abstained",
+                reason,
+                _claim_citations(source_claims, evidence_by_ref),
+                compiled_at,
+            ),
+            basis("abstained_query_multiplicity"),
+        )
+    else:
+        text = "\n".join(sentence for _, sentence in rendered)
+        if policy.is_v2 and query.query_class == "temporal_state":
+            text = f"At {query.as_of}, {text}"
+            outcome_code = "answered_temporal_claims"
+        else:
+            outcome_code = "answered_claims"
     if not 1 <= len(text) <= policy.max_answer_characters:
         raise ReasoningResourceLimitError(
             f"compiled answer exceeds {policy.max_answer_characters} characters"
@@ -1371,16 +1631,61 @@ def _compile_answer(
     citations = _claim_citations(source_claims, evidence_by_ref)
     if not citations:
         raise ReasoningValidationError("answered result has no selected claim citations")
-    return AnswerEnvelope(
-        answer_id=answer_id,
-        query_id=query.query_id,
-        status="answered",
-        text=text,
-        confidence=min(confidences),
-        citations=citations,
-        derived_claim_ids=tuple(claim_id for claim_id, _ in rendered),
-        compiled_at=compiled_at,
+    return (
+        AnswerEnvelope(
+            answer_id=answer_id,
+            query_id=query.query_id,
+            status="answered",
+            text=text,
+            confidence=min(confidences),
+            citations=citations,
+            derived_claim_ids=tuple(claim_id for claim_id, _ in rendered),
+            compiled_at=compiled_at,
+        ),
+        basis(outcome_code, resolutions),
     )
+
+
+def _lifecycle_resolutions(
+    source_claims: tuple[dict[str, Any], ...],
+    deltas: tuple[LifecycleDelta, ...],
+) -> tuple[LifecycleResolution, ...]:
+    claims = {cast(str, claim["claim_id"]): claim for claim in source_claims}
+    resolutions: list[LifecycleResolution] = []
+    for delta in deltas:
+        replacement_id = delta.replacement_claim_id
+        if (
+            delta.status != "superseded"
+            or replacement_id is None
+            or delta.claim_id not in claims
+            or replacement_id not in claims
+        ):
+            continue
+        references = set(delta.evidence_refs)
+        for claim_id in (delta.claim_id, replacement_id):
+            claim = claims[claim_id]
+            for value in _array(claim["evidence_refs"], "claim.evidence_refs"):
+                reference = _object(value, "claim.evidence_refs[]")
+                references.add(
+                    (
+                        cast(str, reference["event_id"]),
+                        cast(str, reference["observation_id"]),
+                    )
+                )
+        resolutions.append(
+            LifecycleResolution(
+                prior_claim_id=delta.claim_id,
+                replacement_claim_id=replacement_id,
+                effective_at=delta.effective_at,
+                evidence_refs=tuple(sorted(references)),
+            )
+        )
+    ordered = tuple(sorted(set(resolutions)))
+    if len(ordered) > MAX_LIFECYCLE_DELTAS:
+        raise ReasoningResourceLimitError(
+            f"reasoning produced more than {MAX_LIFECYCLE_DELTAS} lifecycle resolutions"
+        )
+    return ordered
 
 
 def _non_answer(
@@ -1714,6 +2019,86 @@ def _parse_deltas(value: object) -> tuple[LifecycleDelta, ...]:
     return ordered
 
 
+def _parse_answer_basis(
+    value: object,
+    source_claims: tuple[dict[str, Any], ...],
+    deltas: tuple[LifecycleDelta, ...],
+) -> AnswerBasis:
+    root = _object(value, "result.answer_basis")
+    _keys(
+        root,
+        required={"outcome_code", "source_claim_ids", "lifecycle_resolutions"},
+        optional=set(),
+        path="result.answer_basis",
+    )
+    outcome = root["outcome_code"]
+    if outcome not in _OUTCOME_CODES:
+        raise ReasoningReplayMismatchError("stored answer outcome code is invalid")
+    claim_values = _array(root["source_claim_ids"], "result.answer_basis.source_claim_ids")
+    if len(claim_values) > MAX_SOURCE_CLAIMS:
+        raise ReasoningResourceLimitError("stored answer basis source-claim limit is exceeded")
+    claim_ids = tuple(
+        _pattern(item, _CLAIM_ID, "result.answer_basis.source_claim_ids[]") for item in claim_values
+    )
+    expected_claim_ids = tuple(sorted(cast(str, claim["claim_id"]) for claim in source_claims))
+    if claim_ids != expected_claim_ids:
+        raise ReasoningReplayMismatchError("stored answer basis source claims differ")
+    resolution_values = _array(
+        root["lifecycle_resolutions"], "result.answer_basis.lifecycle_resolutions"
+    )
+    if len(resolution_values) > MAX_LIFECYCLE_DELTAS:
+        raise ReasoningResourceLimitError("stored answer basis lifecycle limit is exceeded")
+    resolutions: list[LifecycleResolution] = []
+    for raw in resolution_values:
+        item = _object(raw, "result.answer_basis.lifecycle_resolutions[]")
+        _keys(
+            item,
+            required={
+                "prior_claim_id",
+                "replacement_claim_id",
+                "effective_at",
+                "evidence_refs",
+            },
+            optional=set(),
+            path="result.answer_basis.lifecycle_resolutions[]",
+        )
+        resolutions.append(
+            LifecycleResolution(
+                prior_claim_id=_pattern(
+                    item["prior_claim_id"], _CLAIM_ID, "answer basis prior claim"
+                ),
+                replacement_claim_id=_pattern(
+                    item["replacement_claim_id"],
+                    _CLAIM_ID,
+                    "answer basis replacement claim",
+                ),
+                effective_at=_timestamp_text(item["effective_at"], "answer basis effective_at"),
+                evidence_refs=_parse_reference_pairs(
+                    item["evidence_refs"], "answer basis evidence_refs"
+                ),
+            )
+        )
+    ordered = tuple(sorted(set(resolutions)))
+    if tuple(resolutions) != ordered:
+        raise ReasoningReplayMismatchError(
+            "stored answer basis lifecycle resolutions must be sorted and unique"
+        )
+    expected_resolutions = _lifecycle_resolutions(source_claims, deltas)
+    if ordered not in {(), expected_resolutions}:
+        raise ReasoningReplayMismatchError("stored answer lifecycle basis is not derived")
+    return AnswerBasis(cast(OutcomeCode, outcome), claim_ids, ordered)
+
+
+def _stored_temporal_candidates(
+    retrieval: Mapping[str, object] | None,
+    traversal: Mapping[str, object] | None,
+) -> bool:
+    return bool(
+        (retrieval is not None and _array(retrieval["hits"], "stored retrieval hits"))
+        or (traversal is not None and _array(traversal["claims"], "stored traversal claims"))
+    )
+
+
 def _parse_answer(value: object) -> AnswerEnvelope:
     root = _object(value, "result.answer")
     required = {
@@ -1984,7 +2369,10 @@ def _validate_retrieval_hit(value: object, index: int) -> int:
 
 
 def _validate_traversal_operator_result(
-    value: Mapping[str, object], request: ReasonRequest, graph_fingerprint: str
+    value: Mapping[str, object],
+    request: ReasonRequest,
+    graph_fingerprint: str,
+    policy: ReasonPolicy | None = None,
 ) -> None:
     path = "result.operator_results.traversal"
     root = _object(value, path)
@@ -2008,7 +2396,9 @@ def _validate_traversal_operator_result(
     )
     if root["schema_version"] != "praxisledger.traversal_result/v1" or root["ok"] is not True:
         raise ReasoningValidationError("stored traversal result is not a successful v1 result")
-    expected_request = traversal_request_document(request, graph_fingerprint)
+    expected_request = traversal_request_document(
+        request, graph_fingerprint, _validated_reason_policy(policy)
+    )
     request_id = _pattern(root["request_id"], _TRAVERSAL_REQUEST_ID, f"{path}.request_id")
     if request_id != expected_request["request_id"]:
         raise ReasoningValidationError("stored traversal result request identity differs")
@@ -2266,7 +2656,9 @@ def _validate_operator_result_links(
     conflicts: tuple[ActiveConflict, ...],
     deltas: tuple[LifecycleDelta, ...],
     request: ReasonRequest,
+    policy: ReasonPolicy | None = None,
 ) -> None:
+    selected_policy = _validated_reason_policy(policy)
     retrieval_refs: set[tuple[str, str]] = set()
     if retrieval is not None:
         for raw_hit in _array(retrieval["hits"], "stored retrieval hits"):
@@ -2278,6 +2670,7 @@ def _validate_operator_result_links(
                     retrieval_refs.add(reference)
 
     traversal_refs: set[tuple[str, str]] = set()
+    all_claim_documents: dict[str, dict[str, Any]] = {}
     active_claim_documents: dict[str, dict[str, Any]] = {}
     traversal_conflicts: set[ActiveConflict] = set()
     traversal_deltas: set[LifecycleDelta] = set()
@@ -2286,6 +2679,7 @@ def _validate_operator_result_links(
             claim_item = _object(raw_claim, "stored traversal claim")
             claim_document = _object(claim_item["document"], "stored traversal claim document")
             claim_id = cast(str, claim_document["claim_id"])
+            all_claim_documents[claim_id] = claim_document
             if claim_item["active"] is True:
                 active_claim_documents[claim_id] = claim_document
             for reference in _parse_reference_pairs(
@@ -2346,11 +2740,22 @@ def _validate_operator_result_links(
                 "selected graph evidence is absent from the stored traversal result"
             )
 
+    lifecycle_prior_ids = {
+        delta.claim_id
+        for delta in deltas
+        if delta.status == "superseded" and delta.replacement_claim_id is not None
+    }
     for claim in source_claims:
         claim_id = cast(str, claim["claim_id"])
-        if active_claim_documents.get(claim_id) != claim:
+        active = active_claim_documents.get(claim_id) == claim
+        lifecycle_prior = bool(
+            selected_policy.is_v2
+            and claim_id in lifecycle_prior_ids
+            and all_claim_documents.get(claim_id) == claim
+        )
+        if not active and not lifecycle_prior:
             raise ReasoningReplayMismatchError(
-                "selected source claim is absent from active stored traversal claims"
+                "selected source claim is absent from supported stored traversal claims"
             )
     source_claim_ids = {cast(str, claim["claim_id"]) for claim in source_claims}
     for conflict in conflicts:

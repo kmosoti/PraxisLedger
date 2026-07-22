@@ -48,6 +48,7 @@ from praxisledger.evaluation_adapters import (
     RuntimeEvaluationExecutionError,
     RuntimeEvaluationIOError,
     RuntimeEvaluationProfile,
+    RuntimeReasonEvidence,
     load_runtime_evaluation_profile,
     parse_runtime_evaluation_profile,
 )
@@ -138,9 +139,11 @@ from praxisledger.reason_projection import (
 )
 from praxisledger.reasoning import (
     ActiveConflict,
+    AnswerBasis,
     AnswerEnvelope,
     ContextRecord,
     LifecycleDelta,
+    LifecycleResolution,
     Query,
     ReasoningError,
     ReasoningExecutionConflictError,
@@ -182,6 +185,7 @@ from praxisledger.status import project_status
 
 __all__ = [
     "ActiveConflict",
+    "AnswerBasis",
     "AnswerEnvelope",
     "ArtifactAudit",
     "ArtifactAuditFinding",
@@ -242,6 +246,7 @@ __all__ = [
     "LexicalClause",
     "LifecycleChange",
     "LifecycleDelta",
+    "LifecycleResolution",
     "MeasuredCaseResult",
     "MetricDelta",
     "MetricRule",
@@ -294,6 +299,7 @@ __all__ = [
     "RuntimeEvaluationExecutionError",
     "RuntimeEvaluationIOError",
     "RuntimeEvaluationProfile",
+    "RuntimeReasonEvidence",
     "SelectedEvidence",
     "StaleGraphError",
     "StaleIndexError",
