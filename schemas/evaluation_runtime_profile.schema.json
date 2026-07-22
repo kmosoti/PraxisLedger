@@ -1,0 +1,106 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.praxisledger.dev/v1/evaluation_runtime_profile.schema.json",
+  "title": "PraxisLedger Evaluation Runtime Profile v1",
+  "description": "Gold-blind, corpus-bound structured materialization and explicit retrieval operands for runtime evaluation.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "profile_id", "corpus_id", "corpus_digest", "projection_policy", "cases", "profile_fingerprint"],
+  "properties": {
+    "schema_version": {"const": "praxisledger.evaluation_runtime_profile/v1"},
+    "profile_id": {"$ref": "#/$defs/id"},
+    "corpus_id": {"$ref": "#/$defs/id"},
+    "corpus_digest": {"$ref": "#/$defs/digest"},
+    "projection_policy": {"$ref": "https://schemas.praxisledger.dev/v1/projection_policy.schema.json"},
+    "cases": {
+      "type": "array", "minItems": 1, "maxItems": 1000, "uniqueItems": true,
+      "items": {"$ref": "#/$defs/case"}
+    },
+    "profile_fingerprint": {"$ref": "#/$defs/digest"}
+  },
+  "$defs": {
+    "id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$"},
+    "digest": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+    "eventId": {"type": "string", "pattern": "^evt_[a-z0-9][a-z0-9._-]{0,127}$"},
+    "observationId": {"type": "string", "pattern": "^obs_[a-z0-9][a-z0-9._-]{0,127}$"},
+    "entityId": {"type": "string", "pattern": "^ent_[a-z0-9][a-z0-9._-]{0,127}$"},
+    "claimId": {"type": "string", "pattern": "^claim_[a-z0-9][a-z0-9._-]{0,127}$"},
+    "typeName": {"type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$"},
+    "case": {
+      "type": "object", "additionalProperties": false,
+      "required": ["case_id", "entities", "claims", "conflicts", "exact", "lexical", "reasoning_modes"],
+      "properties": {
+        "case_id": {"type": "string", "pattern": "^case_[a-z0-9][a-z0-9._-]{0,127}$"},
+        "entities": {"type": "array", "minItems": 1, "maxItems": 32, "uniqueItems": true, "items": {"$ref": "#/$defs/entity"}},
+        "claims": {"type": "array", "maxItems": 100, "uniqueItems": true, "items": {"$ref": "#/$defs/claim"}},
+        "conflicts": {"type": "array", "maxItems": 100, "uniqueItems": true, "items": {"$ref": "#/$defs/conflict"}},
+        "exact": {"type": "array", "minItems": 1, "maxItems": 32, "uniqueItems": true, "items": {"$ref": "#/$defs/exact"}},
+        "lexical": {"$ref": "#/$defs/lexical"},
+        "reasoning_modes": {
+          "type": "array", "minItems": 1, "maxItems": 4, "uniqueItems": true,
+          "items": {"enum": ["exact", "lexical", "graph", "temporal"]}
+        }
+      }
+    },
+    "entity": {
+      "type": "object", "additionalProperties": false,
+      "required": ["entity_id", "entity_type", "name"],
+      "properties": {
+        "entity_id": {"$ref": "#/$defs/entityId"},
+        "entity_type": {"$ref": "#/$defs/typeName"},
+        "name": {"type": "string", "minLength": 1, "maxLength": 512}
+      }
+    },
+    "claimObject": {
+      "oneOf": [
+        {"type": "object", "additionalProperties": false, "required": ["entity_id"], "properties": {"entity_id": {"$ref": "#/$defs/entityId"}}},
+        {"type": "object", "additionalProperties": false, "required": ["value"], "properties": {"value": true}}
+      ]
+    },
+    "claim": {
+      "type": "object", "additionalProperties": false,
+      "required": ["claim_id", "source_event_id", "source_observation_id", "subject_entity_id", "predicate", "object", "valid_from", "valid_until", "confidence", "status", "supersedes_claim_ids"],
+      "properties": {
+        "claim_id": {"$ref": "#/$defs/claimId"},
+        "source_event_id": {"$ref": "#/$defs/eventId"},
+        "source_observation_id": {"$ref": "#/$defs/observationId"},
+        "subject_entity_id": {"$ref": "#/$defs/entityId"},
+        "predicate": {"$ref": "#/$defs/typeName"},
+        "object": {"$ref": "#/$defs/claimObject"},
+        "valid_from": {"type": "string", "format": "date-time"},
+        "valid_until": {"type": ["string", "null"], "format": "date-time"},
+        "confidence": {"type": "number", "minimum": 0, "maximum": 1},
+        "status": {"enum": ["accepted", "candidate"]},
+        "supersedes_claim_ids": {"type": "array", "maxItems": 32, "uniqueItems": true, "items": {"$ref": "#/$defs/claimId"}}
+      }
+    },
+    "conflict": {
+      "type": "object", "additionalProperties": false,
+      "required": ["left_claim_id", "right_claim_id", "effective_at"],
+      "properties": {
+        "left_claim_id": {"$ref": "#/$defs/claimId"},
+        "right_claim_id": {"$ref": "#/$defs/claimId"},
+        "effective_at": {"type": "string", "format": "date-time"}
+      }
+    },
+    "exact": {
+      "type": "object", "additionalProperties": false,
+      "required": ["kind", "id", "event_id"],
+      "properties": {
+        "kind": {"const": "observation"},
+        "id": {"$ref": "#/$defs/observationId"},
+        "event_id": {"$ref": "#/$defs/eventId"}
+      }
+    },
+    "lexical": {
+      "type": "object", "additionalProperties": false,
+      "required": ["match", "terms", "phrases"],
+      "properties": {
+        "match": {"enum": ["all", "any"]},
+        "terms": {"type": "array", "maxItems": 32, "uniqueItems": true, "items": {"type": "string", "minLength": 1, "maxLength": 256}},
+        "phrases": {"type": "array", "maxItems": 16, "uniqueItems": true, "items": {"type": "string", "minLength": 1, "maxLength": 256}}
+      },
+      "anyOf": [{"properties": {"terms": {"minItems": 1}}}, {"properties": {"phrases": {"minItems": 1}}}]
+    }
+  }
+}

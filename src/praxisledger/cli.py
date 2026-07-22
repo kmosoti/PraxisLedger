@@ -7,6 +7,7 @@ import json
 import os
 import stat
 import sys
+import tempfile
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any, TextIO, cast
@@ -14,6 +15,29 @@ from typing import Any, TextIO, cast
 from praxisledger._version import VERSION
 from praxisledger.artifacts import DEFAULT_MAX_ARTIFACT_BYTES
 from praxisledger.contracts import SCHEMA_NAMES, load_schema, schema_summaries
+from praxisledger.evaluation import (
+    CorpusValidationError,
+    EvaluationCorpus,
+    EvaluationInputError,
+    parse_evaluation_corpus,
+)
+from praxisledger.evaluation_adapters import (
+    RuntimeEvaluationError,
+    RuntimeEvaluationIOError,
+    RuntimeEvaluationProfile,
+    load_runtime_evaluation_profile,
+    runtime_evaluation_failure_document,
+)
+from praxisledger.evaluation_gates import (
+    evaluate_evaluation_gate,
+    load_evaluation_gate_policy,
+    publish_evaluation_gate_result,
+)
+from praxisledger.evaluation_runtime import (
+    file_digest,
+    load_evaluation_suite,
+    run_runtime_evaluation_suite,
+)
 from praxisledger.graph_projection import (
     GraphError,
     GraphProjectionReceipt,
@@ -72,6 +96,8 @@ from praxisledger.retrieval import (
     retrieval_failure_document,
 )
 from praxisledger.status import project_status
+
+_MAX_EVALUATION_CORPUS_BYTES = 4 * 1024 * 1024
 
 
 def _emit_json(value: Any, *, stream: TextIO | None = None) -> None:
@@ -484,6 +510,138 @@ def _emit_reason_projection_success(receipt: ReasonProjectionReceipt, output_for
     return 0
 
 
+def _evaluation_inputs(
+    corpus_path: str, profile_path: str
+) -> tuple[EvaluationCorpus, RuntimeEvaluationProfile, str]:
+    try:
+        payload = _read_bounded(corpus_path, _MAX_EVALUATION_CORPUS_BYTES, "evaluation corpus")
+        document: object = json.loads(payload.decode("utf-8"))
+        corpus = parse_evaluation_corpus(document)
+    except (IngestionError, UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise RuntimeEvaluationError(
+            f"evaluation corpus must be bounded UTF-8 JSON: {error}"
+        ) from error
+    except (CorpusValidationError, EvaluationInputError) as error:
+        raise RuntimeEvaluationError(str(error)) from error
+    profile = load_runtime_evaluation_profile(profile_path, corpus)
+    physical_digest = file_digest(corpus_path, maximum=_MAX_EVALUATION_CORPUS_BYTES)
+    return corpus, profile, physical_digest
+
+
+def _require_reproducible_path(value: str, label: str) -> None:
+    path = Path(value)
+    if path.is_absolute() or ".." in path.parts:
+        raise RuntimeEvaluationError(
+            f"{label} must be a relative path without parent traversal for reproducible provenance"
+        )
+
+
+def _emit_runtime_failure(error: RuntimeEvaluationError, output_format: str) -> int:
+    if output_format == "json":
+        _emit_json(runtime_evaluation_failure_document(error), stream=sys.stderr)
+    else:
+        print(f"{error.code}: {error}", file=sys.stderr)
+    return error.exit_code
+
+
+def _evaluate_run_suite(args: argparse.Namespace) -> int:
+    try:
+        for value, label in (
+            (args.corpus, "corpus path"),
+            (args.profile, "profile path"),
+            (args.output_directory, "output directory"),
+        ):
+            _require_reproducible_path(value, label)
+        corpus, profile, corpus_digest = _evaluation_inputs(args.corpus, args.profile)
+        with tempfile.TemporaryDirectory(prefix="praxisledger-evaluation-") as scratch:
+            suite = run_runtime_evaluation_suite(
+                corpus,
+                profile,
+                source_revision=args.source_revision,
+                corpus_file_digest=corpus_digest,
+                application_root=Path(scratch) / "applications",
+                output_directory=args.output_directory,
+                commands=(args.recorded_argv,),
+            )
+    except RuntimeEvaluationError as error:
+        return _emit_runtime_failure(error, args.output_format)
+    except (OSError, RuntimeError, ValueError) as error:
+        return _emit_runtime_failure(
+            RuntimeEvaluationIOError(f"could not execute runtime evaluation: {error}"),
+            args.output_format,
+        )
+    if args.output_format == "json":
+        _emit_json(suite.as_dict())
+    else:
+        print(
+            f"{suite.suite_id} {suite.source_revision} {len(suite.reports)} treatments "
+            f"{suite.suite_fingerprint}"
+        )
+    return 0
+
+
+def _evaluate_verify_suite(args: argparse.Namespace) -> int:
+    try:
+        corpus, profile, corpus_digest = _evaluation_inputs(args.corpus, args.profile)
+        suite = load_evaluation_suite(
+            args.suite,
+            corpus,
+            corpus_file_digest=corpus_digest,
+            runtime_profile=profile,
+        )
+    except RuntimeEvaluationError as error:
+        return _emit_runtime_failure(error, args.output_format)
+    except (OSError, RuntimeError, ValueError) as error:
+        return _emit_runtime_failure(
+            RuntimeEvaluationIOError(f"could not verify runtime evaluation suite: {error}"),
+            args.output_format,
+        )
+    receipt = {
+        "schema_version": "praxisledger.evaluation_suite_verification/v1",
+        "ok": True,
+        "suite_id": suite.suite_id,
+        "source_revision": suite.source_revision,
+        "corpus_digest": suite.corpus_digest,
+        "suite_fingerprint": suite.suite_fingerprint,
+        "report_count": len(suite.reports),
+    }
+    if args.output_format == "json":
+        _emit_json(receipt)
+    else:
+        print(f"verified {suite.suite_id} {len(suite.reports)} reports {suite.suite_fingerprint}")
+    return 0
+
+
+def _evaluate_gate(args: argparse.Namespace) -> int:
+    try:
+        corpus, profile, corpus_digest = _evaluation_inputs(args.corpus, args.profile)
+        suite = load_evaluation_suite(
+            args.suite,
+            corpus,
+            corpus_file_digest=corpus_digest,
+            runtime_profile=profile,
+        )
+        policy = load_evaluation_gate_policy(args.policy)
+        result = evaluate_evaluation_gate(suite, policy)
+        if args.output is not None:
+            publish_evaluation_gate_result(result, args.output)
+    except RuntimeEvaluationError as error:
+        return _emit_runtime_failure(error, args.output_format)
+    except (OSError, RuntimeError, ValueError) as error:
+        return _emit_runtime_failure(
+            RuntimeEvaluationIOError(f"could not evaluate runtime gate: {error}"),
+            args.output_format,
+        )
+    if args.output_format == "json":
+        _emit_json(result.as_dict())
+    else:
+        print(
+            f"{result.status} {result.policy_id} {len(result.checks)} checks "
+            f"{result.result_fingerprint}"
+        )
+    return 0 if result.status == "passed" else 6
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Create the CLI parser without side effects."""
 
@@ -520,6 +678,44 @@ def build_parser() -> argparse.ArgumentParser:
     show_command = schema_commands.add_parser("show", help="Print one bundled schema.")
     show_command.add_argument("name", choices=SCHEMA_NAMES)
     show_command.set_defaults(handler=_schemas_show)
+
+    evaluate = commands.add_parser(
+        "evaluate", help="Run, authenticate, and gate frozen runtime evaluations."
+    )
+    evaluate_commands = evaluate.add_subparsers(dest="evaluate_command", required=True)
+    run_suite = evaluate_commands.add_parser(
+        "run-suite", help="Run the fixed seven-treatment runtime suite once."
+    )
+    run_suite.add_argument("--corpus", required=True, help="Frozen corpus JSON path.")
+    run_suite.add_argument("--profile", required=True, help="Runtime-profile-v1 JSON path.")
+    run_suite.add_argument(
+        "--source-revision", required=True, help="Exact 40-character lowercase source commit."
+    )
+    run_suite.add_argument(
+        "--output-directory", required=True, help="Fresh report-bundle directory."
+    )
+    _add_output_format(run_suite)
+    run_suite.set_defaults(handler=_evaluate_run_suite)
+
+    verify_suite = evaluate_commands.add_parser(
+        "verify-suite", help="Authenticate a suite and every referenced report."
+    )
+    verify_suite.add_argument("--corpus", required=True, help="Frozen corpus JSON path.")
+    verify_suite.add_argument("--profile", required=True, help="Runtime-profile-v1 JSON path.")
+    verify_suite.add_argument("--suite", required=True, help="Evaluation-suite-v1 JSON path.")
+    _add_output_format(verify_suite)
+    verify_suite.set_defaults(handler=_evaluate_verify_suite)
+
+    gate = evaluate_commands.add_parser(
+        "gate", help="Apply an authenticated metric policy to an authenticated suite."
+    )
+    gate.add_argument("--corpus", required=True, help="Frozen corpus JSON path.")
+    gate.add_argument("--profile", required=True, help="Runtime-profile-v1 JSON path.")
+    gate.add_argument("--suite", required=True, help="Evaluation-suite-v1 JSON path.")
+    gate.add_argument("--policy", required=True, help="Evaluation-gate-policy-v1 JSON path.")
+    gate.add_argument("--output", help="Optional fresh gate-result-v1 JSON path.")
+    _add_output_format(gate)
+    gate.set_defaults(handler=_evaluate_gate)
 
     ingest = commands.add_parser("ingest", help="Ingest canonical artifacts and evidence events.")
     ingest_commands = ingest.add_subparsers(dest="ingest_command", required=True)
@@ -641,6 +837,8 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the CLI and return a process exit code."""
 
-    args = build_parser().parse_args(argv)
+    command_arguments = tuple(sys.argv[1:] if argv is None else argv)
+    args = build_parser().parse_args(command_arguments)
+    args.recorded_argv = ("praxisledger", *command_arguments)
     handler = cast(Callable[[argparse.Namespace], int], args.handler)
     return handler(args)

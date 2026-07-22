@@ -43,20 +43,35 @@ claim is permitted.
 
 ## Baselines
 
-Measure exact-only and FTS5-only retrieval before graph expansion. Measure graph and temporal
-operators as incremental treatments. Vector, context-compression, and native-acceleration
-experiments require the same frozen corpus and must report both gains and regressions.
+Runtime evaluation uses one separately versioned, corpus-bound profile of structured materialization
+and authored retrieval operands. It does not compile query prose or expose gold expectations to a
+treatment. Every case is prepared in its own temporary ledger through normal ingest, index, and
+graph boundaries before timing begins.
+
+Run snapshot-exact, FTS5-only, combined exact plus FTS5, graph expansion, graph plus temporal
+filtering, graph plus temporal and contradiction evidence, then fixed rule reasoning in that exact
+order. Snapshot-exact is an oracle-style storage upper bound because query/v1 does not carry exact
+selectors; it is not natural query resolution. Every later treatment reports current-minus-previous
+deltas with explicit metric direction and null preservation. Vector, context-compression, and
+native-acceleration experiments require the same frozen corpus and must report both gains and
+regressions.
 
 ## Release priorities
 
 Precision, citation integrity, unsupported-claim rate, temporal correctness, and correct abstention
 gate release claims before broad recall. A missing answer is preferable to an unsupported answer.
 
-Thresholds are set only after the initial corpus produces a baseline; until then, CI verifies
-fixture and harness integrity rather than inventing performance targets.
+Thresholds are set only after the initial corpus produces a baseline. The source-foundation package
+therefore verifies corpus, profile, adapter, report, suite, and gate-engine integrity without
+inventing performance targets or promoting project status. An exact baseline, explicit owner policy
+approval, checked-in evidence, and a passing CI gate are separate prerequisites for Alpha.
 
 ## Reproducibility
 
-Every report names the source revision, schema versions, ledger snapshot digest, policy version,
-adapter versions, environment, seed where relevant, and exact commands. Pre- and post-compression
-contexts are retained for any synthesis experiment.
+Every report names the source revision, schema versions, ledger snapshot digest, runtime-profile
+policy version, adapter versions, environment, seed where relevant, canonical relative argv, and
+per-case ledger, index, graph, plan, and result fingerprints. An authenticated suite additionally
+binds physical corpus bytes, ordered report bytes and fingerprints, and treatment deltas. Temporary
+physical paths never enter fingerprints. Real latency is authenticated and advisory but is not
+expected to serialize identically across hosts. Pre- and post-compression contexts are retained for
+any synthesis experiment.

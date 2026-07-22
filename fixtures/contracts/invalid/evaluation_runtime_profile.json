@@ -1,0 +1,33 @@
+{
+  "schema_version": "praxisledger.evaluation_runtime_profile/v1",
+  "profile_id": "fixture-runtime-v1",
+  "corpus_id": "fixture-corpus-v1",
+  "corpus_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  "projection_policy": {
+    "schema_version": "praxisledger.projection_policy/v1",
+    "policy_id": "policy_fixture_runtime_v1",
+    "operations": {
+      "entity_asserted": "entity.asserted",
+      "edge_asserted": "edge.asserted",
+      "edge_retracted": "edge.retracted",
+      "edge_superseded": "edge.superseded",
+      "claim_asserted": "claim.asserted",
+      "claim_retracted": "claim.retracted",
+      "claim_superseded": "claim.superseded",
+      "claim_contradicted": "claim.contradicted"
+    },
+    "limits": {"max_operations": 100, "max_entities": 10, "max_edges": 1, "max_claims": 10, "max_conflicts": 10}
+  },
+  "cases": [
+    {
+      "case_id": "case_fixture",
+      "entities": [{"entity_id": "ent_fixture", "entity_type": "fixture.entity", "name": "Fixture"}],
+      "claims": [],
+      "conflicts": [],
+      "exact": [{"kind": "observation", "id": "obs_fixture", "event_id": "evt_fixture"}],
+      "lexical": null,
+      "reasoning_modes": ["exact"]
+    }
+  ],
+  "profile_fingerprint": "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+}

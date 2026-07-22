@@ -1,0 +1,14 @@
+{
+  "schema_version": "praxisledger.evaluation_gate_policy/v1",
+  "policy_id": "fixture-advisory-policy-v1",
+  "corpus_id": "fixture-corpus-v1",
+  "corpus_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  "suite_id": "alpha-runtime-v1",
+  "required_treatments": ["rule-reasoning"],
+  "latency_mode": "advisory",
+  "rules": [
+    {"treatment": "rule-reasoning", "metric": "citation_integrity_rate", "comparator": "minimum", "threshold": 0, "enforcement": "advisory"}
+  ],
+  "regressions": [],
+  "policy_fingerprint": "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+}

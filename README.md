@@ -7,8 +7,10 @@ answering questions without losing the observations that support an answer.
 > deterministic CLI provide a hardened SQLite ledger, immutable filesystem artifact storage,
 > transactional artifact/event ingestion, exact and FTS5 retrieval, revision-bound Markdown, and
 > explicit temporal graph projection, bounded historical traversal, fixed rule-planned reasoning,
-> cited answers or abstention, immutable replay capsules, and Markdown/OKF v0.1 answer projection.
-> The Alpha evaluation gate, vectors, daemon transports, and integrations are not implemented yet.
+> cited answers or abstention, immutable replay capsules, Markdown/OKF v0.1 answer projection, and
+> a gold-blind seven-treatment runtime evaluation foundation with authenticated suite and gate
+> contracts. Owner-approved Alpha thresholds, checked-in baseline evidence, the CI release gate,
+> vectors, daemon transports, and integrations are not implemented yet; status remains MVP.
 
 ## Why this exists
 
@@ -144,6 +146,34 @@ can produce `answered`; missing evidence produces `no_evidence`, while unsupport
 low-confidence, or contradictory support produces `abstained`. Replay uses the immutable stored
 capsule and therefore does not require a historical graph or lexical index.
 
+## Run and authenticate the runtime evaluation
+
+The frozen evaluation corpus can run through real exact, FTS5, graph, temporal, contradiction, and
+rule-reasoning boundaries without credentials or network access. Use only relative paths and a
+fresh output directory so physical machine paths do not enter report fingerprints:
+
+```bash
+SOURCE_REVISION="$(git rev-parse HEAD)"
+OUTPUT_DIRECTORY=".praxisledger/runtime-baseline-${SOURCE_REVISION}"
+
+uv run praxisledger evaluate run-suite \
+  --corpus fixtures/evaluation/corpus-v1.json \
+  --profile config/evaluation/runtime-profile-v1.json \
+  --source-revision "$SOURCE_REVISION" \
+  --output-directory "$OUTPUT_DIRECTORY"
+uv run praxisledger evaluate verify-suite \
+  --corpus fixtures/evaluation/corpus-v1.json \
+  --profile config/evaluation/runtime-profile-v1.json \
+  --suite "$OUTPUT_DIRECTORY/suite.json"
+```
+
+The bundle contains seven authenticated `evaluation_report/v1` documents plus an ordered
+`evaluation_suite/v1`. Exact selectors are an oracle-style storage upper bound, not natural query
+resolution. Initial suites expose raw gains, regressions, nulls, and failure labels with calibration
+disabled. Numeric Alpha thresholds and CI enforcement follow only after owner review of the first
+baseline. See [runtime baselines](docs/evaluation/runtime-baselines.md) and
+[ADR-010](docs/decisions/ADR-010-runtime-evaluation-adapters-and-release-gates.md).
+
 ## Architecture
 
 ```mermaid
@@ -170,6 +200,7 @@ See [architecture](docs/architecture.md), the [reasoning runtime](docs/specs/rea
 - [`fixtures/contracts/`](fixtures/contracts/) — valid and invalid contract examples
 - [`fixtures/graph/`](fixtures/graph/) — replayable temporal graph and traversal examples
 - [`fixtures/reasoning/`](fixtures/reasoning/) — all query classes and exact answer projections
+- [`config/evaluation/`](config/evaluation/) — corpus-bound runtime adapter profiles
 - [`src/praxisledger/`](src/praxisledger/) — installable SDK, storage adapters, and CLI
 - [`tests/`](tests/) — unit and contract checks
 - [`docs/`](docs/) — charter, thesis, architecture, specifications, security, and evaluation
@@ -206,8 +237,9 @@ The ordered capability milestones are:
 1. **Bootstrap** — contracts, decisions, installable package, fixtures, and CI.
 2. **MVP** — SQLite ledger, content-addressed artifacts, ingest, exact lookup, FTS5 retrieval, and
    Markdown projection.
-3. **Alpha** — temporal graph traversal and rule-planned cited answers are implemented; the
-   gold-query evaluation exit gate remains.
+3. **Alpha** — temporal graph traversal, rule-planned cited answers, and the runtime evaluation
+   foundation are implemented; owner-approved thresholds and the enforced gold-query exit gate
+   remain.
 4. **Beta and later** — compression experiments, calibration, integrations, optional daemon
    transports, and only then evidence-backed acceleration work.
 

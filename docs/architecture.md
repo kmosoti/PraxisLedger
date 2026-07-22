@@ -43,6 +43,13 @@ including nested retrieval/traversal contracts, identities, and self-fingerprint
 answer compilation without requiring an older graph or lexical index. Model execution is disabled
 and recorded as `null`.
 
+PL-07b evaluates those boundaries without creating another source of truth. A separately versioned,
+gold-blind runtime profile translates frozen public snapshots into isolated temporary ledgers using
+ordinary ingest, index, graph, retrieval, traversal, and reason operations. Each treatment report
+retains its runtime identities; an ordered suite binds the reports, exact source, semantic and
+physical corpus digests, profile, commands, and environment. Gate policy and result contracts sit
+outside the ledger and never write evaluation judgments back as observations.
+
 ## Intended runtime boundaries
 
 The embedded library owns domain models and application operations. Ports isolate the ledger,
@@ -82,6 +89,8 @@ support, or low confidence yields explicit abstention.
 The package implements contract inspection, the SQLite evidence ledger, filesystem CAS, ingestion,
 exact and lexical retrieval, evidence Markdown, temporal graph projection and traversal, fixed
 rule-planned reasoning, immutable replay, and Markdown/OKF v0.1 concept answer projections. The
-project remains at `mvp` until the PL-07b Alpha evaluation gate exercises these operators against
-the reviewed corpus. Vector fallback, daemon transports, integrations, and model execution remain
-future boundaries.
+package also implements the PL-07b gold-blind runtime adapter, ordered seven-treatment suite,
+authenticated report verification, and fail-closed policy engine. The project remains at `mvp`
+until the first exact baseline is reviewed, numeric policy is explicitly approved, checked-in
+evidence passes CI, and the Alpha gate is enforced. Vector fallback, daemon transports,
+integrations, and model execution remain future boundaries.

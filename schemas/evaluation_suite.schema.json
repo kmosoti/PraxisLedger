@@ -1,0 +1,72 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.praxisledger.dev/v1/evaluation_suite.schema.json",
+  "title": "PraxisLedger Evaluation Suite v1",
+  "description": "Authenticated ordered runtime-treatment reports and metric deltas for one exact source and corpus.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "suite_id", "source_revision", "corpus_id", "corpus_digest", "corpus_file_digest", "runtime_profile", "schema_versions", "environment", "commands", "runtime_cases", "reports", "suite_fingerprint"],
+  "properties": {
+    "schema_version": {"const": "praxisledger.evaluation_suite/v1"},
+    "suite_id": {"$ref": "#/$defs/id"},
+    "source_revision": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+    "corpus_id": {"$ref": "#/$defs/id"},
+    "corpus_digest": {"$ref": "#/$defs/digest"},
+    "corpus_file_digest": {"$ref": "#/$defs/digest"},
+    "runtime_profile": {
+      "type": "object", "additionalProperties": false, "required": ["id", "fingerprint"],
+      "properties": {"id": {"$ref": "#/$defs/id"}, "fingerprint": {"$ref": "#/$defs/digest"}}
+    },
+    "schema_versions": {"$ref": "#/$defs/stringMap"},
+    "environment": {"$ref": "#/$defs/stringMap"},
+    "commands": {"$ref": "#/$defs/commands"},
+    "runtime_cases": {"type": "array", "minItems": 1, "maxItems": 1000, "uniqueItems": true, "items": {"$ref": "#/$defs/runtimeCase"}},
+    "reports": {"type": "array", "minItems": 7, "maxItems": 7, "uniqueItems": true, "items": {"$ref": "#/$defs/report"}},
+    "suite_fingerprint": {"$ref": "#/$defs/digest"}
+  },
+  "$defs": {
+    "id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$"},
+    "digest": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+    "nullableDigest": {"anyOf": [{"$ref": "#/$defs/digest"}, {"type": "null"}]},
+    "nullableNumber": {"type": ["number", "null"]},
+    "stringMap": {"type": "object", "minProperties": 1, "maxProperties": 100, "propertyNames": {"minLength": 1, "maxLength": 200}, "additionalProperties": {"type": "string", "minLength": 1, "maxLength": 200}},
+    "commands": {"type": "array", "minItems": 1, "maxItems": 100, "items": {"type": "array", "minItems": 1, "maxItems": 100, "items": {"type": "string", "minLength": 1, "maxLength": 10000}}},
+    "runtimeCase": {
+      "type": "object", "additionalProperties": false,
+      "required": ["case_id", "ledger_revision", "index_fingerprint", "graph_fingerprint", "reason_plan_fingerprint", "reason_result_fingerprint"],
+      "properties": {
+        "case_id": {"type": "string", "pattern": "^case_[a-z0-9][a-z0-9._-]{0,127}$"},
+        "ledger_revision": {"$ref": "#/$defs/digest"},
+        "index_fingerprint": {"$ref": "#/$defs/digest"},
+        "graph_fingerprint": {"$ref": "#/$defs/digest"},
+        "reason_plan_fingerprint": {"$ref": "#/$defs/nullableDigest"},
+        "reason_result_fingerprint": {"$ref": "#/$defs/nullableDigest"}
+      }
+    },
+    "delta": {
+      "type": "object", "additionalProperties": false,
+      "required": ["metric", "direction", "previous", "current", "delta", "disposition"],
+      "properties": {
+        "metric": {"type": "string", "minLength": 1, "maxLength": 100},
+        "direction": {"enum": ["higher", "lower"]},
+        "previous": {"$ref": "#/$defs/nullableNumber"},
+        "current": {"$ref": "#/$defs/nullableNumber"},
+        "delta": {"$ref": "#/$defs/nullableNumber"},
+        "disposition": {"enum": ["gain", "regression", "unchanged", "unavailable"]}
+      }
+    },
+    "report": {
+      "type": "object", "additionalProperties": false,
+      "required": ["treatment", "adapter_version", "file_name", "file_digest", "report_fingerprint", "metrics", "deltas_from_previous"],
+      "properties": {
+        "treatment": {"enum": ["snapshot-exact", "fts5-only", "exact-fts5", "graph-expansion", "graph-temporal", "graph-temporal-contradiction", "rule-reasoning"]},
+        "adapter_version": {"type": "string", "minLength": 1, "maxLength": 200},
+        "file_name": {"type": "string", "pattern": "^[a-z0-9][a-z0-9.-]{0,198}\\.json$"},
+        "file_digest": {"$ref": "#/$defs/digest"},
+        "report_fingerprint": {"$ref": "#/$defs/digest"},
+        "metrics": {"type": "object"},
+        "deltas_from_previous": {"type": "array", "maxItems": 20, "uniqueItems": true, "items": {"$ref": "#/$defs/delta"}}
+      }
+    }
+  }
+}

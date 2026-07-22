@@ -8,6 +8,8 @@ from jsonschema.protocols import Validator
 from referencing import Registry, Resource
 
 from praxisledger.contracts import SCHEMA_DRAFT, SCHEMA_NAMES, load_schema
+from praxisledger.evaluation import load_evaluation_corpus
+from praxisledger.evaluation_adapters import load_runtime_evaluation_profile
 from praxisledger.ledger import Ledger
 from praxisledger.reasoning import default_reason_policy
 
@@ -180,3 +182,14 @@ def test_runtime_graph_policy_projection_request_and_traversal_satisfy_contracts
     assert (
         list(_validator("reason_projection_result").iter_errors(reason_projection.as_dict())) == []
     )
+
+
+def test_checked_in_runtime_profile_satisfies_schema_and_semantic_parser() -> None:
+    corpus = load_evaluation_corpus(REPO_ROOT / "fixtures/evaluation/corpus-v1.json")
+    profile_path = REPO_ROOT / "config/evaluation/runtime-profile-v1.json"
+    profile_document = _load_json(profile_path)
+    profile = load_runtime_evaluation_profile(profile_path, corpus)
+
+    assert list(_validator("evaluation_runtime_profile").iter_errors(profile_document)) == []
+    assert profile.as_dict() == profile_document
+    assert profile.corpus_digest == corpus.digest

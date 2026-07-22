@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.praxisledger.dev/v1/evaluation_gate_result.schema.json",
+  "title": "PraxisLedger Evaluation Gate Result v1",
+  "description": "Authenticated required and advisory evaluation-gate decisions for one exact policy and suite.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "policy_id", "policy_fingerprint", "suite_id", "suite_fingerprint", "source_revision", "corpus_id", "corpus_digest", "status", "checks", "result_fingerprint"],
+  "properties": {
+    "schema_version": {"const": "praxisledger.evaluation_gate_result/v1"},
+    "policy_id": {"$ref": "#/$defs/id"},
+    "policy_fingerprint": {"$ref": "#/$defs/digest"},
+    "suite_id": {"$ref": "#/$defs/id"},
+    "suite_fingerprint": {"$ref": "#/$defs/digest"},
+    "source_revision": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+    "corpus_id": {"$ref": "#/$defs/id"},
+    "corpus_digest": {"$ref": "#/$defs/digest"},
+    "status": {"enum": ["passed", "failed"]},
+    "checks": {"type": "array", "minItems": 1, "maxItems": 200, "uniqueItems": true, "items": {"$ref": "#/$defs/check"}},
+    "result_fingerprint": {"$ref": "#/$defs/digest"}
+  },
+  "$defs": {
+    "id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$"},
+    "digest": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+    "nullableNumber": {"type": ["number", "null"]},
+    "treatment": {"enum": ["snapshot-exact", "fts5-only", "exact-fts5", "graph-expansion", "graph-temporal", "graph-temporal-contradiction", "rule-reasoning"]},
+    "metric": {"enum": ["evidence_precision_at_k", "evidence_recall_at_k", "exact_match_rate", "normalized_match_rate", "unsupported_claim_rate", "temporal_correctness_rate", "contradiction_correctness_rate", "abstention_correctness_rate", "citation_integrity_rate", "latency.p50_ms", "latency.p95_ms", "brier_score", "confidence_accuracy_gap"]},
+    "check": {
+      "type": "object", "additionalProperties": false,
+      "required": ["check_id", "kind", "treatment", "metric", "direction", "enforcement", "actual", "baseline", "baseline_treatment", "comparator", "threshold", "passed", "message"],
+      "properties": {
+        "check_id": {"type": "string", "pattern": "^(?:metric|regression)_[0-9]{3}$"},
+        "kind": {"enum": ["metric", "regression"]},
+        "treatment": {"$ref": "#/$defs/treatment"},
+        "metric": {"$ref": "#/$defs/metric"},
+        "direction": {"enum": ["higher", "lower"]},
+        "enforcement": {"enum": ["advisory", "required"]},
+        "actual": {"$ref": "#/$defs/nullableNumber"},
+        "baseline": {"$ref": "#/$defs/nullableNumber"},
+        "baseline_treatment": {"anyOf": [{"$ref": "#/$defs/treatment"}, {"type": "null"}]},
+        "comparator": {"enum": ["minimum", "maximum", "maximum_regression"]},
+        "threshold": {"type": "number"},
+        "passed": {"type": "boolean"},
+        "message": {"type": "string", "minLength": 1, "maxLength": 500}
+      }
+    }
+  }
+}

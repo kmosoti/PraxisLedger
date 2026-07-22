@@ -1,0 +1,15 @@
+{
+  "schema_version": "praxisledger.evaluation_suite/v1",
+  "suite_id": "alpha-runtime-v1",
+  "source_revision": "0123456789abcdef0123456789abcdef01234567",
+  "corpus_id": "fixture-corpus-v1",
+  "corpus_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  "corpus_file_digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+  "runtime_profile": {"id": "fixture-runtime-v1", "fingerprint": "sha256:2222222222222222222222222222222222222222222222222222222222222222"},
+  "schema_versions": {"evaluation_suite": "praxisledger.evaluation_suite/v1"},
+  "environment": {"python": "3.14.0"},
+  "commands": [["uv", "run"]],
+  "runtime_cases": [{"case_id": "case_fixture", "ledger_revision": "sha256:3333333333333333333333333333333333333333333333333333333333333333", "index_fingerprint": "sha256:4444444444444444444444444444444444444444444444444444444444444444", "graph_fingerprint": "sha256:5555555555555555555555555555555555555555555555555555555555555555", "reason_plan_fingerprint": null, "reason_result_fingerprint": null}],
+  "reports": [],
+  "suite_fingerprint": "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+}

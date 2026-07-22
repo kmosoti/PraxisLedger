@@ -5,6 +5,13 @@ retriever output or performance threshold. Reviewers can validate its public que
 inline ledger snapshots, expected evidence, answer shapes, permitted abstentions, and failure
 labels before retrieval or reasoning implementations exist.
 
+`config/evaluation/runtime-profile-v1.json` is a separate executable bridge bound to this corpus's
+semantic digest. It declares structured entities, claims, lifecycle relationships, authored exact
+selectors, lexical clauses, and canonical reasoning modes without changing this file or exposing
+gold expectations to a treatment. Capability-synthesis cases explicitly add the temporal mode
+required by the real reasoning contract; no query prose is compiled. The profile is product input
+for the evaluation adapter, not a replacement gold corpus.
+
 The eight cases cover all four query classes and the relevant positive, negative, temporal,
 contradiction, and abstention directions:
 
@@ -55,3 +62,10 @@ parser then reconstructs the run against this exact corpus and recomputes case o
 metrics, snapshot keys, and the fingerprint so cross-field tampering cannot pass as report evidence.
 It verifies the supplied body fingerprint before numeric reconstruction and then compares canonical
 JSON representations exactly, rejecting numeric representation substitutions and negative zero.
+
+PL-07b adds public runtime-profile, evaluation-suite, gate-policy, and gate-result contracts. One
+suite runs seven fixed treatments against isolated temporary SQLite ledgers and authenticates the
+semantic and physical corpus identities, source revision, relative argv, report bytes, metrics,
+deltas, and per-case runtime fingerprints. Initial suites disable calibration. Numeric Alpha
+thresholds, checked-in baseline evidence, CI enforcement, and status promotion follow only after
+the first exact source baseline and an explicit owner policy checkpoint.

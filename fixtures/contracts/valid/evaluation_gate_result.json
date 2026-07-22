@@ -1,0 +1,29 @@
+{
+  "schema_version": "praxisledger.evaluation_gate_result/v1",
+  "policy_id": "fixture-advisory-policy-v1",
+  "policy_fingerprint": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+  "suite_id": "alpha-runtime-v1",
+  "suite_fingerprint": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+  "source_revision": "0123456789abcdef0123456789abcdef01234567",
+  "corpus_id": "fixture-corpus-v1",
+  "corpus_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  "status": "passed",
+  "checks": [
+    {
+      "check_id": "metric_001",
+      "kind": "metric",
+      "treatment": "rule-reasoning",
+      "metric": "citation_integrity_rate",
+      "direction": "higher",
+      "enforcement": "advisory",
+      "actual": 1,
+      "baseline": null,
+      "baseline_treatment": null,
+      "comparator": "minimum",
+      "threshold": 0,
+      "passed": true,
+      "message": "metric satisfies threshold"
+    }
+  ],
+  "result_fingerprint": "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+}

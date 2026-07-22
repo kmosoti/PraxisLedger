@@ -1,0 +1,262 @@
+{
+  "schema_version": "praxisledger.evaluation_runtime_profile/v1",
+  "profile_id": "alpha-runtime-v1",
+  "corpus_id": "praxisledger-alpha-v1",
+  "corpus_digest": "sha256:d9bff3f32fdd8ad9a714e32412098cbea126c59edac5e30292c4a22cbbbc7886",
+  "projection_policy": {
+    "schema_version": "praxisledger.projection_policy/v1",
+    "policy_id": "policy_alpha_runtime_v1",
+    "operations": {
+      "entity_asserted": "entity.asserted",
+      "edge_asserted": "edge.asserted",
+      "edge_retracted": "edge.retracted",
+      "edge_superseded": "edge.superseded",
+      "claim_asserted": "claim.asserted",
+      "claim_retracted": "claim.retracted",
+      "claim_superseded": "claim.superseded",
+      "claim_contradicted": "claim.contradicted"
+    },
+    "limits": {
+      "max_operations": 1000,
+      "max_entities": 100,
+      "max_edges": 1,
+      "max_claims": 100,
+      "max_conflicts": 100
+    }
+  },
+  "cases": [
+    {
+      "case_id": "case_001",
+      "entities": [{"entity_id": "ent_praxisledger", "entity_type": "software.project", "name": "PraxisLedger"}],
+      "claims": [
+        {
+          "claim_id": "claim_eval_001_readiness",
+          "source_event_id": "evt_capability_bootstrap",
+          "source_observation_id": "obs_capability_bootstrap",
+          "subject_entity_id": "ent_praxisledger",
+          "predicate": "production.readiness",
+          "object": {"value": "not evaluated"},
+          "valid_from": "2026-07-20T10:00:00Z",
+          "valid_until": null,
+          "confidence": 0.5,
+          "status": "candidate",
+          "supersedes_claim_ids": []
+        }
+      ],
+      "conflicts": [],
+      "exact": [{"kind": "observation", "id": "obs_capability_bootstrap", "event_id": "evt_capability_bootstrap"}],
+      "lexical": {"match": "all", "terms": [], "phrases": ["production readiness"]},
+      "reasoning_modes": ["exact", "lexical", "graph", "temporal"]
+    },
+    {
+      "case_id": "case_002",
+      "entities": [{"entity_id": "ent_praxisledger", "entity_type": "software.project", "name": "PraxisLedger"}],
+      "claims": [
+        {
+          "claim_id": "claim_eval_002_contract_inspection",
+          "source_event_id": "evt_capability_contracts",
+          "source_observation_id": "obs_capability_contracts",
+          "subject_entity_id": "ent_praxisledger",
+          "predicate": "capability.contract_inspection",
+          "object": {"value": "Python package and CLI"},
+          "valid_from": "2026-07-20T10:05:00Z",
+          "valid_until": null,
+          "confidence": 0.9,
+          "status": "accepted",
+          "supersedes_claim_ids": []
+        }
+      ],
+      "conflicts": [],
+      "exact": [{"kind": "observation", "id": "obs_capability_contracts", "event_id": "evt_capability_contracts"}],
+      "lexical": {"match": "all", "terms": [], "phrases": ["contract inspection"]},
+      "reasoning_modes": ["exact", "lexical", "graph", "temporal"]
+    },
+    {
+      "case_id": "case_003",
+      "entities": [{"entity_id": "ent_retention_policy", "entity_type": "policy.retention", "name": "Retention policy"}],
+      "claims": [
+        {
+          "claim_id": "claim_eval_003_ninety",
+          "source_event_id": "evt_contradiction_ninety",
+          "source_observation_id": "obs_contradiction_ninety",
+          "subject_entity_id": "ent_retention_policy",
+          "predicate": "retention.period",
+          "object": {"value": "ninety days"},
+          "valid_from": "2026-07-18T09:00:00Z",
+          "valid_until": null,
+          "confidence": 0.9,
+          "status": "accepted",
+          "supersedes_claim_ids": []
+        },
+        {
+          "claim_id": "claim_eval_003_thirty",
+          "source_event_id": "evt_contradiction_thirty",
+          "source_observation_id": "obs_contradiction_thirty",
+          "subject_entity_id": "ent_retention_policy",
+          "predicate": "retention.period",
+          "object": {"value": "thirty days"},
+          "valid_from": "2026-07-17T09:00:00Z",
+          "valid_until": null,
+          "confidence": 0.9,
+          "status": "accepted",
+          "supersedes_claim_ids": []
+        }
+      ],
+      "conflicts": [{"left_claim_id": "claim_eval_003_ninety", "right_claim_id": "claim_eval_003_thirty", "effective_at": "2026-07-18T09:00:00Z"}],
+      "exact": [
+        {"kind": "observation", "id": "obs_contradiction_ninety", "event_id": "evt_contradiction_ninety"},
+        {"kind": "observation", "id": "obs_contradiction_thirty", "event_id": "evt_contradiction_thirty"}
+      ],
+      "lexical": {"match": "any", "terms": ["retention"], "phrases": []},
+      "reasoning_modes": ["exact", "graph", "temporal"]
+    },
+    {
+      "case_id": "case_004",
+      "entities": [{"entity_id": "ent_praxisledger", "entity_type": "software.project", "name": "PraxisLedger"}],
+      "claims": [
+        {
+          "claim_id": "claim_eval_004_embedded",
+          "source_event_id": "evt_contradiction_current",
+          "source_observation_id": "obs_contradiction_current",
+          "subject_entity_id": "ent_praxisledger",
+          "predicate": "architecture.storage_boundary",
+          "object": {"value": "embedded SDK with SQLite and a filesystem CAS"},
+          "valid_from": "2026-07-20T08:00:00Z",
+          "valid_until": null,
+          "confidence": 0.95,
+          "status": "accepted",
+          "supersedes_claim_ids": ["claim_eval_004_network"]
+        },
+        {
+          "claim_id": "claim_eval_004_network",
+          "source_event_id": "evt_contradiction_old",
+          "source_observation_id": "obs_contradiction_old",
+          "subject_entity_id": "ent_praxisledger",
+          "predicate": "architecture.storage_boundary",
+          "object": {"value": "network service"},
+          "valid_from": "2026-07-19T08:00:00Z",
+          "valid_until": "2026-07-20T08:00:00Z",
+          "confidence": 0.8,
+          "status": "accepted",
+          "supersedes_claim_ids": []
+        }
+      ],
+      "conflicts": [],
+      "exact": [
+        {"kind": "observation", "id": "obs_contradiction_current", "event_id": "evt_contradiction_current"},
+        {"kind": "observation", "id": "obs_contradiction_old", "event_id": "evt_contradiction_old"}
+      ],
+      "lexical": {"match": "any", "terms": ["MVP"], "phrases": []},
+      "reasoning_modes": ["exact", "graph", "temporal"]
+    },
+    {
+      "case_id": "case_005",
+      "entities": [{"entity_id": "ent_praxisledger", "entity_type": "software.project", "name": "PraxisLedger"}],
+      "claims": [
+        {
+          "claim_id": "claim_eval_005_catalog",
+          "source_event_id": "evt_fact_storage",
+          "source_observation_id": "obs_fact_storage",
+          "subject_entity_id": "ent_praxisledger",
+          "predicate": "catalog.availability",
+          "object": {"value": "read-only inspection"},
+          "valid_from": "2026-07-20T09:00:00Z",
+          "valid_until": null,
+          "confidence": 0.9,
+          "status": "accepted",
+          "supersedes_claim_ids": []
+        }
+      ],
+      "conflicts": [],
+      "exact": [{"kind": "observation", "id": "obs_no_match_005", "event_id": "evt_no_match_005"}],
+      "lexical": {"match": "all", "terms": [], "phrases": ["vector database"]},
+      "reasoning_modes": ["exact", "lexical"]
+    },
+    {
+      "case_id": "case_006",
+      "entities": [{"entity_id": "ent_praxisledger", "entity_type": "software.project", "name": "PraxisLedger"}],
+      "claims": [
+        {
+          "claim_id": "claim_eval_006_sqlite",
+          "source_event_id": "evt_fact_sqlite",
+          "source_observation_id": "obs_fact_sqlite",
+          "subject_entity_id": "ent_praxisledger",
+          "predicate": "database.mvp_baseline",
+          "object": {"value": "SQLite"},
+          "valid_from": "2026-07-20T09:05:00Z",
+          "valid_until": null,
+          "confidence": 0.95,
+          "status": "accepted",
+          "supersedes_claim_ids": []
+        }
+      ],
+      "conflicts": [],
+      "exact": [{"kind": "observation", "id": "obs_fact_sqlite", "event_id": "evt_fact_sqlite"}],
+      "lexical": {"match": "all", "terms": ["SQLite"], "phrases": []},
+      "reasoning_modes": ["exact", "lexical"]
+    },
+    {
+      "case_id": "case_007",
+      "entities": [{"entity_id": "ent_praxisledger", "entity_type": "software.project", "name": "PraxisLedger"}],
+      "claims": [
+        {
+          "claim_id": "claim_eval_007_bootstrap",
+          "source_event_id": "evt_temporal_later",
+          "source_observation_id": "obs_temporal_later",
+          "subject_entity_id": "ent_praxisledger",
+          "predicate": "project.status",
+          "object": {"value": "Bootstrap"},
+          "valid_from": "2026-07-20T09:10:00Z",
+          "valid_until": null,
+          "confidence": 0.9,
+          "status": "accepted",
+          "supersedes_claim_ids": []
+        }
+      ],
+      "conflicts": [],
+      "exact": [{"kind": "observation", "id": "obs_temporal_later", "event_id": "evt_temporal_later"}],
+      "lexical": {"match": "all", "terms": ["status"], "phrases": []},
+      "reasoning_modes": ["exact", "temporal"]
+    },
+    {
+      "case_id": "case_008",
+      "entities": [{"entity_id": "ent_praxisledger", "entity_type": "software.project", "name": "PraxisLedger"}],
+      "claims": [
+        {
+          "claim_id": "claim_eval_008_bootstrap",
+          "source_event_id": "evt_temporal_current",
+          "source_observation_id": "obs_temporal_current",
+          "subject_entity_id": "ent_praxisledger",
+          "predicate": "project.status",
+          "object": {"value": "Bootstrap"},
+          "valid_from": "2026-07-20T09:15:00Z",
+          "valid_until": null,
+          "confidence": 0.9,
+          "status": "accepted",
+          "supersedes_claim_ids": ["claim_eval_008_initializing"]
+        },
+        {
+          "claim_id": "claim_eval_008_initializing",
+          "source_event_id": "evt_temporal_old",
+          "source_observation_id": "obs_temporal_old",
+          "subject_entity_id": "ent_praxisledger",
+          "predicate": "project.status",
+          "object": {"value": "Initializing"},
+          "valid_from": "2026-07-18T09:15:00Z",
+          "valid_until": "2026-07-20T09:15:00Z",
+          "confidence": 0.9,
+          "status": "accepted",
+          "supersedes_claim_ids": []
+        }
+      ],
+      "conflicts": [],
+      "exact": [
+        {"kind": "observation", "id": "obs_temporal_current", "event_id": "evt_temporal_current"},
+        {"kind": "observation", "id": "obs_temporal_old", "event_id": "evt_temporal_old"}
+      ],
+      "lexical": {"match": "all", "terms": [], "phrases": ["project status"]},
+      "reasoning_modes": ["exact", "temporal"]
+    }
+  ],
+  "profile_fingerprint": "sha256:581d18c1b6c8f34c4c2fd5996077d780ba41f925e28536ddf612b5b54c8ee14f"
+}

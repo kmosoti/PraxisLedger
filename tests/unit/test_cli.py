@@ -9,12 +9,17 @@ import pytest
 
 from praxisledger.cli import main
 from praxisledger.contracts import SCHEMA_NAMES
+from praxisledger.evaluation import fingerprint_document
+from praxisledger.evaluation_adapters import TREATMENTS
 from praxisledger.ledger import Ledger
 
 REPO_ROOT = Path(__file__).parents[2]
 INGESTION_FIXTURES = REPO_ROOT / "fixtures/ingestion"
 RETRIEVAL_FIXTURES = REPO_ROOT / "fixtures/retrieval"
 REASON_FIXTURES = REPO_ROOT / "fixtures/reasoning"
+EVALUATION_CORPUS = REPO_ROOT / "fixtures/evaluation/corpus-v1.json"
+EVALUATION_PROFILE = REPO_ROOT / "config/evaluation/runtime-profile-v1.json"
+SOURCE_REVISION = "0123456789abcdef0123456789abcdef01234567"
 
 
 def test_status_defaults_to_json(capsys: pytest.CaptureFixture[str]) -> None:
@@ -690,3 +695,208 @@ def test_new_commands_map_open_failures_and_index_content_failures(
         == 5
     )
     assert capsys.readouterr().err.startswith("storage_failure:")
+
+
+def test_evaluate_cli_runs_verifies_and_gates_one_authenticated_suite(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    Path("corpus.json").write_bytes(EVALUATION_CORPUS.read_bytes())
+    Path("profile.json").write_bytes(EVALUATION_PROFILE.read_bytes())
+    run_arguments = [
+        "evaluate",
+        "run-suite",
+        "--corpus",
+        "corpus.json",
+        "--profile",
+        "profile.json",
+        "--source-revision",
+        SOURCE_REVISION,
+        "--output-directory",
+        "reports",
+    ]
+    assert main(run_arguments) == 0
+    suite = json.loads(capsys.readouterr().out)
+    assert suite["schema_version"] == "praxisledger.evaluation_suite/v1"
+    assert suite["source_revision"] == SOURCE_REVISION
+    assert len(suite["reports"]) == 7
+    assert suite["commands"] == [["praxisledger", *run_arguments]]
+    assert str(tmp_path) not in json.dumps(suite)
+
+    verify_arguments = [
+        "evaluate",
+        "verify-suite",
+        "--corpus",
+        "corpus.json",
+        "--profile",
+        "profile.json",
+        "--suite",
+        "reports/suite.json",
+    ]
+    assert main(verify_arguments) == 0
+    verification = json.loads(capsys.readouterr().out)
+    assert verification == {
+        "corpus_digest": suite["corpus_digest"],
+        "ok": True,
+        "report_count": 7,
+        "schema_version": "praxisledger.evaluation_suite_verification/v1",
+        "source_revision": SOURCE_REVISION,
+        "suite_fingerprint": suite["suite_fingerprint"],
+        "suite_id": "alpha-runtime-v1",
+    }
+
+    policy = {
+        "schema_version": "praxisledger.evaluation_gate_policy/v1",
+        "policy_id": "cli-test-policy-v1",
+        "corpus_id": suite["corpus_id"],
+        "corpus_digest": suite["corpus_digest"],
+        "suite_id": suite["suite_id"],
+        "required_treatments": list(TREATMENTS),
+        "latency_mode": "advisory",
+        "rules": [
+            {
+                "treatment": "rule-reasoning",
+                "metric": "citation_integrity_rate",
+                "comparator": "minimum",
+                "threshold": 1.0,
+                "enforcement": "required",
+            }
+        ],
+        "regressions": [],
+    }
+    policy["policy_fingerprint"] = fingerprint_document(policy)
+    Path("policy.json").write_text(json.dumps(policy), encoding="utf-8")
+    gate_arguments = [
+        "evaluate",
+        "gate",
+        "--corpus",
+        "corpus.json",
+        "--profile",
+        "profile.json",
+        "--suite",
+        "reports/suite.json",
+        "--policy",
+        "policy.json",
+        "--output",
+        "gate-result.json",
+    ]
+    assert main(gate_arguments) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["status"] == "passed"
+    assert result["checks"][0]["actual"] == 1.0
+    assert json.loads(Path("gate-result.json").read_text()) == result
+
+    assert main([*verify_arguments, "--format", "text"]) == 0
+    assert capsys.readouterr().out.startswith("verified alpha-runtime-v1 7 reports sha256:")
+
+
+def test_evaluate_cli_returns_exit_six_for_failed_required_gate(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    Path("corpus.json").write_bytes(EVALUATION_CORPUS.read_bytes())
+    Path("profile.json").write_bytes(EVALUATION_PROFILE.read_bytes())
+    assert (
+        main(
+            [
+                "evaluate",
+                "run-suite",
+                "--corpus",
+                "corpus.json",
+                "--profile",
+                "profile.json",
+                "--source-revision",
+                SOURCE_REVISION,
+                "--output-directory",
+                "reports",
+            ]
+        )
+        == 0
+    )
+    suite = json.loads(capsys.readouterr().out)
+    policy = {
+        "schema_version": "praxisledger.evaluation_gate_policy/v1",
+        "policy_id": "cli-failing-policy-v1",
+        "corpus_id": suite["corpus_id"],
+        "corpus_digest": suite["corpus_digest"],
+        "suite_id": suite["suite_id"],
+        "required_treatments": list(TREATMENTS),
+        "latency_mode": "advisory",
+        "rules": [
+            {
+                "treatment": "rule-reasoning",
+                "metric": "exact_match_rate",
+                "comparator": "minimum",
+                "threshold": 1.0,
+                "enforcement": "required",
+            }
+        ],
+        "regressions": [],
+    }
+    policy["policy_fingerprint"] = fingerprint_document(policy)
+    Path("policy.json").write_text(json.dumps(policy), encoding="utf-8")
+    exit_code = main(
+        [
+            "evaluate",
+            "gate",
+            "--corpus",
+            "corpus.json",
+            "--profile",
+            "profile.json",
+            "--suite",
+            "reports/suite.json",
+            "--policy",
+            "policy.json",
+        ]
+    )
+    result = json.loads(capsys.readouterr().out)
+    assert exit_code == 6
+    assert result["status"] == "failed"
+    assert result["checks"][0]["passed"] is False
+
+
+def test_evaluate_cli_rejects_physical_provenance_paths_and_invalid_inputs(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    exit_code = main(
+        [
+            "evaluate",
+            "run-suite",
+            "--corpus",
+            str(EVALUATION_CORPUS),
+            "--profile",
+            str(EVALUATION_PROFILE),
+            "--source-revision",
+            SOURCE_REVISION,
+            "--output-directory",
+            "reports",
+        ]
+    )
+    failure = json.loads(capsys.readouterr().err)
+    assert exit_code == 3
+    assert failure["error"]["code"] == "invalid_evaluation"
+    assert "relative path" in failure["error"]["message"]
+    assert not (Path.cwd() / "reports").exists()
+
+    invalid = tmp_path / "invalid-profile.json"
+    invalid.write_text("{}", encoding="utf-8")
+    exit_code = main(
+        [
+            "evaluate",
+            "verify-suite",
+            "--corpus",
+            str(EVALUATION_CORPUS),
+            "--profile",
+            str(invalid),
+            "--suite",
+            str(tmp_path / "missing-suite.json"),
+            "--format",
+            "text",
+        ]
+    )
+    assert exit_code == 3
+    assert capsys.readouterr().err.startswith("invalid_evaluation:")
