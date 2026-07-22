@@ -64,9 +64,26 @@ Initial suites intentionally omit calibration. Confidence remains a policy score
 reliability bins, and confidence-accuracy gap stay null until independently labeled calibration is
 accepted.
 
-No report bundle or numeric policy is checked in by the source-foundation package. The first
-baseline must name its exact published foundation commit. Raw weak results are evidence to review,
-not values to hide or tune away.
+The source-foundation package itself checked in no report bundle or numeric policy. The first exact
+baseline is now retained under
+[`release/alpha/evaluation/0aa6906c565f19214bd69230635a6f4f8588a952/`](../../release/alpha/evaluation/0aa6906c565f19214bd69230635a6f4f8588a952/README.md).
+It names the published foundation commit, preserves the generated report bytes, and remains
+machine-authenticatable after relocation. Raw weak results are evidence to review, not values to
+hide or tune away.
+
+## First baseline outcome
+
+The first run preserved evidence recall at `1.0` and citation integrity at `1.0` for every
+treatment. FTS5-only precision improved by `0.125` over the snapshot-exact upper bound. Later
+stages also exposed regressions: exact plus FTS5 and graph expansion each lost `0.125` precision,
+the combined contradiction stage lost the temporal gain from the preceding stage, and final rule
+reasoning lost the preceding contradiction and abstention gains.
+
+Final rule reasoning reported precision `0.8125`, recall `1.0`, citation integrity `1.0`,
+unsupported-claim rate `1.0`, and zero temporal, contradiction, abstention, exact-match, and
+normalized-match correctness. Calibration fields remain null. Those results do not justify Alpha
+promotion. The checked-in evidence README records the complete table, environment, digests, and
+exact commands; numeric policy remains an explicit owner decision.
 
 ## Apply an approved policy
 

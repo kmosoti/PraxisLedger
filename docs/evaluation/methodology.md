@@ -66,6 +66,13 @@ therefore verifies corpus, profile, adapter, report, suite, and gate-engine inte
 inventing performance targets or promoting project status. An exact baseline, explicit owner policy
 approval, checked-in evidence, and a passing CI gate are separate prerequisites for Alpha.
 
+The first exact baseline is checked in at source revision
+`0aa6906c565f19214bd69230635a6f4f8588a952`. It satisfies the baseline and evidence prerequisites,
+but its final reasoning treatment reports an unsupported-claim rate of `1.0` and zero temporal,
+contradiction, and abstention correctness. It is therefore evidence for threshold selection and
+bounded runtime follow-up, not evidence that Alpha has passed. Owner policy approval and a passing
+CI gate remain outstanding.
+
 ## Reproducibility
 
 Every report names the source revision, schema versions, ledger snapshot digest, runtime-profile

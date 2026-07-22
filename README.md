@@ -9,8 +9,9 @@ answering questions without losing the observations that support an answer.
 > explicit temporal graph projection, bounded historical traversal, fixed rule-planned reasoning,
 > cited answers or abstention, immutable replay capsules, Markdown/OKF v0.1 answer projection, and
 > a gold-blind seven-treatment runtime evaluation foundation with authenticated suite and gate
-> contracts. Owner-approved Alpha thresholds, checked-in baseline evidence, the CI release gate,
-> vectors, daemon transports, and integrations are not implemented yet; status remains MVP.
+> contracts. The first authenticated baseline is checked in and exposes its weak results without
+> claiming Alpha. Owner-approved thresholds, a passing CI release gate, vectors, daemon transports,
+> and integrations are not implemented yet; status remains MVP.
 
 ## Why this exists
 
@@ -171,7 +172,9 @@ The bundle contains seven authenticated `evaluation_report/v1` documents plus an
 `evaluation_suite/v1`. Exact selectors are an oracle-style storage upper bound, not natural query
 resolution. Initial suites expose raw gains, regressions, nulls, and failure labels with calibration
 disabled. Numeric Alpha thresholds and CI enforcement follow only after owner review of the first
-baseline. See [runtime baselines](docs/evaluation/runtime-baselines.md) and
+baseline. The exact first run is available as
+[checked-in evidence](release/alpha/evaluation/0aa6906c565f19214bd69230635a6f4f8588a952/README.md).
+See [runtime baselines](docs/evaluation/runtime-baselines.md) and
 [ADR-010](docs/decisions/ADR-010-runtime-evaluation-adapters-and-release-gates.md).
 
 ## Architecture

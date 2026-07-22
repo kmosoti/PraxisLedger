@@ -16,6 +16,9 @@ REPO_ROOT = Path(__file__).parents[2]
 CORPUS_PATH = REPO_ROOT / "fixtures/evaluation/corpus-v1.json"
 PROFILE_PATH = REPO_ROOT / "config/evaluation/runtime-profile-v1.json"
 SOURCE_REVISION = "0123456789abcdef0123456789abcdef01234567"
+CHECKED_IN_BASELINE = (
+    REPO_ROOT / "release/alpha/evaluation/0aa6906c565f19214bd69230635a6f4f8588a952/suite.json"
+)
 
 
 def test_frozen_corpus_runs_through_every_real_runtime_boundary(
@@ -105,3 +108,73 @@ def test_frozen_corpus_runs_through_every_real_runtime_boundary(
     result = evaluate_evaluation_gate(suite, parse_evaluation_gate_policy(policy_document))
     assert result.status == "passed"
     assert result.checks[0].enforcement == "advisory"
+
+
+def test_checked_in_first_runtime_baseline_authenticates_and_pins_functional_metrics() -> None:
+    corpus_bytes = CORPUS_PATH.read_bytes()
+    corpus = load_evaluation_corpus(CORPUS_PATH)
+    profile = load_runtime_evaluation_profile(PROFILE_PATH, corpus)
+    suite = load_evaluation_suite(
+        CHECKED_IN_BASELINE,
+        corpus,
+        corpus_file_digest="sha256:" + hashlib.sha256(corpus_bytes).hexdigest(),
+        runtime_profile=profile,
+    )
+
+    assert suite.source_revision == "0aa6906c565f19214bd69230635a6f4f8588a952"
+    assert suite.suite_id == "alpha-runtime-v1"
+    assert suite.corpus_digest == (
+        "sha256:d9bff3f32fdd8ad9a714e32412098cbea126c59edac5e30292c4a22cbbbc7886"
+    )
+    assert suite.corpus_file_digest == (
+        "sha256:fbb2027e89d8d64577931253186f1839349162b0c3476fd69c64f5c704977d13"
+    )
+    assert suite.runtime_profile_fingerprint == (
+        "sha256:581d18c1b6c8f34c4c2fd5996077d780ba41f925e28536ddf612b5b54c8ee14f"
+    )
+    assert suite.suite_fingerprint == (
+        "sha256:21fd7d7466cc107df3fda9d76baa41a7d94d6cab4879a16fd855259c2522314b"
+    )
+    assert tuple(report.treatment for report in suite.reports) == TREATMENTS
+
+    metric_names = (
+        "evidence_precision_at_k",
+        "evidence_recall_at_k",
+        "unsupported_claim_rate",
+        "temporal_correctness_rate",
+        "contradiction_correctness_rate",
+        "abstention_correctness_rate",
+        "citation_integrity_rate",
+        "exact_match_rate",
+        "normalized_match_rate",
+    )
+    expected = {
+        "snapshot-exact": (0.8125, 1.0, None, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0),
+        "fts5-only": (0.9375, 1.0, None, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0),
+        "exact-fts5": (0.8125, 1.0, None, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0),
+        "graph-expansion": (0.6875, 1.0, None, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0),
+        "graph-temporal": (0.6875, 1.0, None, 0.5, 0.0, 0.25, 1.0, 0.0, 0.0),
+        "graph-temporal-contradiction": (
+            0.6875,
+            1.0,
+            None,
+            0.0,
+            0.5,
+            0.25,
+            1.0,
+            0.0,
+            0.0,
+        ),
+        "rule-reasoning": (0.8125, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0),
+    }
+    observed = {
+        report.treatment: tuple(report.metrics()[name] for name in metric_names)
+        for report in suite.reports
+    }
+    assert observed == expected
+    for report in suite.reports:
+        metrics = report.metrics()
+        assert metrics["calibration_case_count"] == 0
+        assert metrics["brier_score"] is None
+        assert metrics["confidence_accuracy_gap"] is None
+        assert metrics["reliability_bins"] is None
