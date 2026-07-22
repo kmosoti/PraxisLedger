@@ -6,6 +6,7 @@ import textwrap
 import threading
 from contextlib import closing
 from pathlib import Path
+from typing import cast
 
 import pytest
 
@@ -15,6 +16,8 @@ from praxisledger.sqlite_ledger import (
     CURRENT_SCHEMA_VERSION,
     MAX_SQLITE_SQL_BYTES,
     MAX_SQLITE_VALUE_BYTES,
+    IntegrityCheckError,
+    IntegrityCheckLimitError,
     Migration,
     MigrationError,
     SQLiteLedgerRepository,
@@ -58,6 +61,27 @@ EXPECTED_TABLES = (
 )
 
 
+def _persistent_file_state(path: Path) -> tuple[bytes, int, int, int, int, int]:
+    content = path.read_bytes()
+    metadata = path.stat()
+    return (
+        content,
+        metadata.st_mode,
+        metadata.st_size,
+        metadata.st_mtime_ns,
+        metadata.st_ctime_ns,
+        metadata.st_ino,
+    )
+
+
+def _sqlite_sidecars(path: Path) -> tuple[Path, ...]:
+    return tuple(
+        candidate
+        for suffix in ("-journal", "-wal", "-shm")
+        if (candidate := Path(f"{path}{suffix}")).exists()
+    )
+
+
 def test_public_open_creates_hardened_current_store(tmp_path: Path) -> None:
     application_directory = tmp_path / "ledger"
 
@@ -88,12 +112,474 @@ def test_public_open_creates_hardened_current_store(tmp_path: Path) -> None:
         )
         assert repository._connection.getlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER) == 1_000
         assert repository._connection.getlimit(sqlite3.SQLITE_LIMIT_ATTACHED) == 0
+        with pytest.raises(sqlite3.OperationalError, match="not authorized"):
+            repository._connection.load_extension("untrusted-extension")
         assert not hasattr(ledger, "execute")
 
     assert application_directory.stat().st_mode & 0o777 == 0o700
     assert (application_directory / "ledger.sqlite3").stat().st_mode & 0o777 == 0o600
     with pytest.raises(RuntimeError, match="closed"):
         _ = ledger.schema_version
+
+
+def test_existing_malformed_and_foreign_databases_fail_without_mutation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    malformed = tmp_path / "malformed.sqlite3"
+    malformed.write_bytes(b"not a sqlite database\x00with hostile input")
+    malformed.chmod(0o640)
+
+    malformed_before = _persistent_file_state(malformed)
+    with pytest.raises(
+        (IntegrityCheckError, MigrationError), match=r"SQLite (?:database|integrity)"
+    ):
+        SQLiteLedgerRepository.open(malformed)
+    assert _persistent_file_state(malformed) == malformed_before
+    assert _sqlite_sidecars(malformed) == ()
+
+    foreign = tmp_path / "foreign.sqlite3"
+    with closing(sqlite3.connect(foreign)) as connection, connection:
+        connection.execute("CREATE TABLE unrelated(value TEXT) STRICT")
+    foreign_before = _persistent_file_state(foreign)
+
+    with pytest.raises(MigrationError, match="not a PraxisLedger store"):
+        SQLiteLedgerRepository.open(foreign)
+    assert _persistent_file_state(foreign) == foreign_before
+    assert _sqlite_sidecars(foreign) == ()
+
+    monkeypatch.setattr(sqlite_ledger, "PREFLIGHT_SCHEMA_PROGRESS_INTERVAL", 1)
+    monkeypatch.setattr(sqlite_ledger, "MAX_PREFLIGHT_SCHEMA_PROGRESS_CALLBACKS", 0)
+    with pytest.raises(IntegrityCheckLimitError, match="schema validation exceeded"):
+        SQLiteLedgerRepository.open(foreign)
+    assert _persistent_file_state(foreign) == foreign_before
+    assert _sqlite_sidecars(foreign) == ()
+
+    with closing(sqlite3.connect(f"{foreign.as_uri()}?mode=ro", uri=True)) as connection:
+        assert connection.execute(
+            "SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name"
+        ).fetchall() == [("unrelated",)]
+
+
+@pytest.mark.parametrize(
+    ("version", "name", "message"),
+    [
+        ("not-an-integer", "base_schema", "non-integer version"),
+        (1, sqlite3.Binary(b"base_schema"), "non-text name"),
+    ],
+)
+def test_preflight_normalizes_invalid_migration_history_types(
+    tmp_path: Path, version: object, name: object, message: str
+) -> None:
+    database_path = tmp_path / f"invalid-history-{message}.sqlite3"
+    with closing(sqlite3.connect(database_path)) as connection, connection:
+        connection.execute("CREATE TABLE schema_migrations(version, name, applied_at)")
+        connection.execute(
+            "INSERT INTO schema_migrations(version, name, applied_at) VALUES (?, ?, ?)",
+            (version, name, "2026-07-22T00:00:00Z"),
+        )
+
+    before = _persistent_file_state(database_path)
+    with pytest.raises(MigrationError, match=message):
+        SQLiteLedgerRepository.open(database_path)
+    assert _persistent_file_state(database_path) == before
+    assert _sqlite_sidecars(database_path) == ()
+
+
+def test_rejected_wal_recovery_snapshot_does_not_mutate_source_sidecars(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    application_directory = tmp_path / "ledger"
+    with Ledger.open(application_directory):
+        pass
+
+    database_path = application_directory / "ledger.sqlite3"
+    child = textwrap.dedent(
+        """
+        import os
+        import sqlite3
+        import sys
+
+        connection = sqlite3.connect(sys.argv[1], isolation_level=None)
+        connection.execute("CREATE TABLE unexpected(value TEXT) STRICT")
+        os._exit(23)
+        """
+    )
+    interrupted = subprocess.run(
+        [sys.executable, "-c", child, str(database_path)],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert interrupted.returncode == 23
+
+    source_paths = (
+        database_path,
+        Path(f"{database_path}-wal"),
+        Path(f"{database_path}-shm"),
+    )
+    assert all(path.exists() for path in source_paths)
+    before = {path: _persistent_file_state(path) for path in source_paths}
+
+    with pytest.raises(MigrationError, match="schema does not match recorded migration history"):
+        Ledger.open(application_directory)
+
+    assert {path: _persistent_file_state(path) for path in source_paths} == before
+    assert _sqlite_sidecars(database_path) == source_paths[1:]
+
+    monkeypatch.setattr(
+        sqlite_ledger,
+        "MAX_PREFLIGHT_SNAPSHOT_BYTES",
+        database_path.stat().st_size - 1,
+    )
+    with pytest.raises(IntegrityCheckLimitError, match="recovery snapshot exceeds"):
+        Ledger.open(application_directory)
+    assert {path: _persistent_file_state(path) for path in source_paths} == before
+
+
+def test_preflight_rejects_rollback_journals_and_nonregular_sidecars(
+    tmp_path: Path,
+) -> None:
+    database_path = tmp_path / "ledger.sqlite3"
+    with SQLiteLedgerRepository.open(database_path):  # type: ignore[attr-defined]
+        pass
+
+    journal_path = Path(f"{database_path}-journal")
+    journal_path.write_bytes(b"untrusted rollback state")
+    before = _persistent_file_state(database_path)
+    with pytest.raises(MigrationError, match="explicit recovery operation"):
+        SQLiteLedgerRepository.open(database_path)
+    assert _persistent_file_state(database_path) == before
+    assert journal_path.read_bytes() == b"untrusted rollback state"
+
+    journal_path.unlink()
+    shm_path = Path(f"{database_path}-shm")
+    shm_path.mkdir()
+    with pytest.raises(MigrationError, match="sidecar must be a regular file"):
+        SQLiteLedgerRepository.open(database_path)
+    assert _persistent_file_state(database_path) == before
+
+
+def test_preflight_rejects_nonregular_main_before_sqlite_open(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    database_path = tmp_path / "ledger.sqlite3"
+    database_path.parent.mkdir(parents=True, exist_ok=True)
+    database_path.unlink(missing_ok=True)
+    sqlite_ledger.os.mkfifo(database_path)
+
+    def fail_if_sqlite_opened(*_args: object, **_kwargs: object) -> sqlite3.Connection:
+        raise AssertionError("SQLite must not receive a nonregular main database path")
+
+    monkeypatch.setattr(sqlite_ledger.sqlite3, "connect", fail_if_sqlite_opened)
+    with pytest.raises(MigrationError, match="database must be a regular file"):
+        SQLiteLedgerRepository.open(database_path)
+    assert database_path.is_fifo()
+
+    def fail_inspection(_path: Path) -> object:
+        raise PermissionError("simulated inspection failure")
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(sqlite_ledger.os, "lstat", fail_inspection)
+        with pytest.raises(MigrationError, match="database could not be inspected"):
+            sqlite_ledger._require_existing_regular_database(database_path)
+
+
+def test_private_preflight_copy_maps_file_and_io_failures(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    missing = tmp_path / "missing.sqlite3"
+    with pytest.raises(MigrationError, match="snapshot file could not be opened"):
+        sqlite_ledger._copy_preflight_file(missing, tmp_path / "missing-copy", 10)
+
+    source_directory = tmp_path / "source-directory"
+    source_directory.mkdir()
+    with pytest.raises(MigrationError, match="snapshot file must be regular"):
+        sqlite_ledger._copy_preflight_file(source_directory, tmp_path / "dir-copy", 10)
+
+    source = tmp_path / "source.sqlite3"
+    source.write_bytes(b"snapshot")
+    with pytest.raises(MigrationError, match="snapshot could not be created"):
+        sqlite_ledger._copy_preflight_file(source, tmp_path / "missing-parent" / "copy.sqlite3", 10)
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(sqlite_ledger.os, "read", lambda _fd, _size: b"")
+        with pytest.raises(MigrationError, match="changed while reading"):
+            sqlite_ledger._copy_preflight_file(source, tmp_path / "short-copy", 10)
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(sqlite_ledger.os, "write", lambda _fd, _value: 0)
+        with pytest.raises(MigrationError, match="snapshot write failed"):
+            sqlite_ledger._copy_preflight_file(source, tmp_path / "zero-write-copy", 10)
+
+    class ShortMetadata:
+        st_mode = source.stat().st_mode
+        st_size = 0
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(sqlite_ledger.os, "fstat", lambda _fd: ShortMetadata())
+        with pytest.raises(MigrationError, match="changed while reading"):
+            sqlite_ledger._copy_preflight_file(source, tmp_path / "grown-copy", 10)
+
+    def fail_read(_fd: int, _size: int) -> bytes:
+        raise OSError("simulated read failure")
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(sqlite_ledger.os, "read", fail_read)
+        with pytest.raises(MigrationError, match="snapshot failed"):
+            sqlite_ledger._copy_preflight_file(source, tmp_path / "failed-copy", 10)
+
+
+def test_preflight_maps_snapshot_schema_and_handler_cleanup_failures(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with pytest.raises(MigrationError, match="could not be opened read-only"):
+        sqlite_ledger._preflight_database_snapshot(
+            tmp_path / "missing.sqlite3", 1_000, immutable=True
+        )
+
+    foreign = tmp_path / "foreign.sqlite3"
+    with closing(sqlite3.connect(foreign)) as connection, connection:
+        connection.execute("CREATE TABLE unrelated(value TEXT) STRICT")
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(sqlite_ledger, "_integrity_diagnostics", lambda *_args, **_kwargs: ("bad",))
+        with pytest.raises(IntegrityCheckError, match="failed its preflight"):
+            sqlite_ledger._preflight_database_snapshot(foreign, 1_000, immutable=True)
+
+    def fail_configuration(_connection: sqlite3.Connection, _timeout: int) -> None:
+        raise sqlite3.OperationalError("simulated configuration failure")
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(sqlite_ledger, "_configure_connection_security", fail_configuration)
+        with pytest.raises(MigrationError, match="database preflight failed"):
+            sqlite_ledger._preflight_database_snapshot(foreign, 1_000, immutable=True)
+
+    with closing(sqlite3.connect(":memory:", isolation_level=None)) as connection:
+        _ensure_migration_table(connection)
+        with monkeypatch.context() as scoped:
+            scoped.setattr(
+                sqlite_ledger,
+                "_validate_installed_schema",
+                lambda _connection: (_ for _ in ()).throw(
+                    sqlite3.OperationalError("simulated schema failure")
+                ),
+            )
+            with pytest.raises(MigrationError, match="schema validation failed"):
+                sqlite_ledger._validate_preflight_schema(connection)
+
+    class Cursor:
+        def fetchone(self) -> tuple[int]:
+            return (1,)
+
+        def __iter__(self) -> object:
+            return iter((("ok",),))
+
+    class CleanupFailureConnection:
+        def set_progress_handler(self, callback: object, _instructions: int) -> None:
+            if callback is None:
+                raise sqlite3.OperationalError("simulated cleanup failure")
+
+        def execute(self, _statement: str) -> Cursor:
+            return Cursor()
+
+    fake_connection = cast(sqlite3.Connection, CleanupFailureConnection())
+    with pytest.raises(IntegrityCheckError, match="could not clear its progress handler"):
+        sqlite_ledger._integrity_diagnostics(fake_connection, include_foreign_keys=False)
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(sqlite_ledger, "_validate_installed_schema", lambda _connection: None)
+        with pytest.raises(IntegrityCheckError, match="could not clear its progress handler"):
+            sqlite_ledger._validate_preflight_schema(
+                cast(sqlite3.Connection, CleanupFailureConnection())
+            )
+
+
+def test_connection_setup_and_open_failures_remain_typed_and_release_initialization(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with (
+        closing(sqlite3.connect(":memory:", isolation_level=None)) as connection,
+        pytest.raises(MigrationError, match="refused WAL mode"),
+    ):
+        _configure_connection(connection, 1_000)
+
+    class EmptyCursor:
+        def __iter__(self) -> object:
+            return iter(())
+
+    class EmptyIntegrityConnection:
+        def set_progress_handler(self, _callback: object, _instructions: int) -> None:
+            pass
+
+        def execute(self, _statement: str) -> EmptyCursor:
+            return EmptyCursor()
+
+    with pytest.raises(IntegrityCheckError, match="returned no diagnostics"):
+        sqlite_ledger._integrity_diagnostics(
+            cast(sqlite3.Connection, EmptyIntegrityConnection()),
+            include_foreign_keys=False,
+        )
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(
+            sqlite_ledger.sqlite3,
+            "connect",
+            lambda *_args, **_kwargs: (_ for _ in ()).throw(
+                sqlite3.OperationalError("simulated open failure")
+            ),
+        )
+        failed_open = tmp_path / "connect-failure.sqlite3"
+        with pytest.raises(MigrationError, match="could not be opened for migration"):
+            SQLiteLedgerRepository.open(failed_open)
+        assert failed_open not in sqlite_ledger._INITIALIZING_DATABASES
+
+    cases: tuple[tuple[BaseException, type[BaseException], str], ...] = (
+        (MigrationError("typed migration"), MigrationError, "typed migration"),
+        (
+            sqlite3.OperationalError("raw SQLite failure"),
+            MigrationError,
+            "database migration failed",
+        ),
+        (ValueError("unexpected value"), ValueError, "unexpected value"),
+        (KeyboardInterrupt("interrupted"), KeyboardInterrupt, "interrupted"),
+    )
+    for index, (failure, expected_type, message) in enumerate(cases):
+        database_path = tmp_path / f"setup-failure-{index}.sqlite3"
+
+        def fail_configuration(
+            _connection: sqlite3.Connection,
+            _timeout: int,
+            *,
+            selected: BaseException = failure,
+        ) -> None:
+            raise selected
+
+        with monkeypatch.context() as scoped:
+            scoped.setattr(sqlite_ledger, "_configure_connection", fail_configuration)
+            with pytest.raises(expected_type, match=message):
+                SQLiteLedgerRepository.open(database_path)
+        assert database_path not in sqlite_ledger._INITIALIZING_DATABASES
+
+
+def test_existing_schema_is_hardened_before_every_validation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    database_path = tmp_path / "ledger.sqlite3"
+    with SQLiteLedgerRepository.open(database_path):  # type: ignore[attr-defined]
+        pass
+
+    original_validate = sqlite_ledger._validate_installed_schema
+    observed_settings: list[tuple[bool, bool, bool, int, int]] = []
+
+    def assert_hardened_before_validation(
+        connection: sqlite3.Connection,
+        migrations: tuple[Migration, ...] = sqlite_ledger._MIGRATIONS,
+    ) -> None:
+        observed_settings.append(
+            (
+                bool(connection.getconfig(sqlite3.SQLITE_DBCONFIG_DEFENSIVE)),
+                bool(connection.getconfig(sqlite3.SQLITE_DBCONFIG_TRUSTED_SCHEMA)),
+                bool(connection.getconfig(sqlite3.SQLITE_DBCONFIG_ENABLE_LOAD_EXTENSION)),
+                int(connection.execute("PRAGMA mmap_size").fetchone()[0]),
+                connection.getlimit(sqlite3.SQLITE_LIMIT_ATTACHED),
+            )
+        )
+        original_validate(connection, migrations)
+
+    monkeypatch.setattr(
+        sqlite_ledger, "_validate_installed_schema", assert_hardened_before_validation
+    )
+    with SQLiteLedgerRepository.open(database_path):  # type: ignore[attr-defined]
+        pass
+
+    assert len(observed_settings) == 3
+    assert set(observed_settings) == {(True, False, False, 0, 0)}
+
+
+def test_schema_and_migration_metadata_reads_enforce_materialization_bounds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with SQLiteLedgerRepository.open(tmp_path / "ledger.sqlite3") as repository:  # type: ignore[attr-defined]
+        connection = repository._connection
+
+        monkeypatch.setattr(sqlite_ledger, "MAX_MIGRATION_HISTORY_ENTRIES", 0)
+        with pytest.raises(MigrationError, match="more than 0 migration entries"):
+            sqlite_ledger._applied_history(connection)
+
+        monkeypatch.setattr(sqlite_ledger, "MAX_MIGRATION_HISTORY_ENTRIES", 256)
+        monkeypatch.setattr(sqlite_ledger, "MAX_MIGRATION_HISTORY_BYTES", 0)
+        with pytest.raises(MigrationError, match="migration history exceeds 0 stored bytes"):
+            sqlite_ledger._applied_history(connection)
+
+        monkeypatch.setattr(sqlite_ledger, "MAX_MIGRATION_HISTORY_BYTES", 64 * 1024)
+        monkeypatch.setattr(sqlite_ledger, "MAX_SCHEMA_OBJECTS", 0)
+        with pytest.raises(MigrationError, match="more than 0 schema objects"):
+            sqlite_ledger._schema_document(connection)
+
+        monkeypatch.setattr(sqlite_ledger, "MAX_SCHEMA_OBJECTS", 256)
+        monkeypatch.setattr(sqlite_ledger, "MAX_SCHEMA_TEXT_BYTES", 0)
+        with pytest.raises(MigrationError, match="schema exceeds 0 stored bytes"):
+            sqlite_ledger._schema_document(connection)
+
+
+def test_integrity_check_reports_foreign_keys_deterministically(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    application_directory = tmp_path / "ledger"
+    with Ledger.open(application_directory):
+        pass
+
+    database_path = application_directory / "ledger.sqlite3"
+    with closing(sqlite3.connect(database_path)) as connection, connection:
+        connection.execute(
+            """
+            INSERT INTO observations(
+                event_id, observation_id, kind, body, attributes_json, ordinal
+            ) VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            ("evt_missing", "obs_orphan", "test.value", "orphan", "{}", 0),
+        )
+
+    with Ledger.open(application_directory) as ledger:
+        assert ledger.integrity_check() == (
+            "ok",
+            "foreign_key:observations:None:evidence_events:0",
+        )
+        monkeypatch.setattr(sqlite_ledger, "MAX_INTEGRITY_DIAGNOSTICS", 1)
+        with pytest.raises(IntegrityCheckLimitError, match="diagnostics exceed 1 entries"):
+            ledger.integrity_check()
+
+
+def test_integrity_check_resource_failures_clear_the_progress_handler(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with Ledger.open(tmp_path / "ledger") as ledger:
+        monkeypatch.setattr(sqlite_ledger, "INTEGRITY_PROGRESS_INTERVAL", 1)
+        monkeypatch.setattr(sqlite_ledger, "MAX_INTEGRITY_PROGRESS_CALLBACKS", 0)
+        with pytest.raises(IntegrityCheckLimitError, match="instruction budget"):
+            ledger.integrity_check()
+
+        monkeypatch.setattr(sqlite_ledger, "INTEGRITY_PROGRESS_INTERVAL", 1_000)
+        monkeypatch.setattr(sqlite_ledger, "MAX_INTEGRITY_PROGRESS_CALLBACKS", 100_000)
+        assert ledger.integrity_check() == ("ok",)
+
+        monkeypatch.setattr(sqlite_ledger, "MAX_INTEGRITY_DIAGNOSTIC_BYTES", 1)
+        with pytest.raises(IntegrityCheckLimitError, match="UTF-8 bytes"):
+            ledger.integrity_check()
+
+        monkeypatch.setattr(sqlite_ledger, "MAX_INTEGRITY_DIAGNOSTIC_BYTES", 64 * 1024)
+        assert ledger.integrity_check() == ("ok",)
+
+
+def test_integrity_check_maps_sqlite_failures_to_storage_error(tmp_path: Path) -> None:
+    repository = SQLiteLedgerRepository.open(tmp_path / "ledger.sqlite3")
+    repository._connection.close()
+    try:
+        with pytest.raises(IntegrityCheckError, match="integrity check failed") as captured:
+            repository.integrity_check()
+        assert type(captured.value) is IntegrityCheckError
+    finally:
+        repository.close()
 
 
 def test_reopen_is_idempotent_and_schema_fingerprint_is_reproducible(tmp_path: Path) -> None:
@@ -477,8 +963,11 @@ def test_open_rejects_schema_that_does_not_match_recorded_migrations(tmp_path: P
             ),
         )
 
+    forged_before = _persistent_file_state(forged_database)
     with pytest.raises(MigrationError, match="schema does not match recorded migration history"):
         SQLiteLedgerRepository.open(forged_database)
+    assert _persistent_file_state(forged_database) == forged_before
+    assert _sqlite_sidecars(forged_database) == ()
 
     application_directory = tmp_path / "altered"
     with Ledger.open(application_directory):
@@ -486,8 +975,13 @@ def test_open_rejects_schema_that_does_not_match_recorded_migrations(tmp_path: P
     with closing(sqlite3.connect(application_directory / "ledger.sqlite3")) as connection:
         connection.execute("CREATE TABLE unexpected(value TEXT) STRICT")
 
+    altered_database = application_directory / "ledger.sqlite3"
+    altered_before = _persistent_file_state(altered_database)
+    altered_sidecars_before = _sqlite_sidecars(altered_database)
     with pytest.raises(MigrationError, match="schema does not match recorded migration history"):
         Ledger.open(application_directory)
+    assert _persistent_file_state(altered_database) == altered_before
+    assert _sqlite_sidecars(altered_database) == altered_sidecars_before
 
 
 def test_open_rejects_unicode_identifier_casefold_collision(tmp_path: Path) -> None:
@@ -571,6 +1065,7 @@ def test_schema_validation_uses_one_snapshot_during_concurrent_upgrade(
     database_path = application_directory / "ledger.sqlite3"
     with closing(sqlite3.connect(database_path)) as connection, connection:
         connection.executescript(V1_FIXTURE.read_text(encoding="utf-8"))
+        connection.execute("PRAGMA journal_mode = WAL")
 
     original_applied_history = sqlite_ledger._applied_history
     history_captured = threading.Event()

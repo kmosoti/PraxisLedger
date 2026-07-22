@@ -7,6 +7,7 @@ import json
 import os
 import sqlite3
 import stat
+import tempfile
 import threading
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
@@ -98,10 +99,24 @@ MAX_SQLITE_SQL_BYTES: Final = 1024 * 1024
 MAX_INDEX_MAPPING_BYTES: Final = 16 * 1024 * 1024
 MAX_FTS_STATE_RECORDS: Final = 100_000
 MAX_FTS_STATE_BYTES: Final = 64 * 1024 * 1024
+MAX_MIGRATION_HISTORY_ENTRIES: Final = 256
+MAX_MIGRATION_HISTORY_BYTES: Final = 64 * 1024
+MAX_SCHEMA_OBJECTS: Final = 256
+MAX_SCHEMA_TEXT_BYTES: Final = 4 * 1024 * 1024
+INTEGRITY_PROGRESS_INTERVAL: Final = 1_000
+MAX_INTEGRITY_PROGRESS_CALLBACKS: Final = 100_000
+MAX_INTEGRITY_DIAGNOSTICS: Final = 100
+MAX_INTEGRITY_DIAGNOSTIC_BYTES: Final = 64 * 1024
+MAX_PREFLIGHT_SNAPSHOT_BYTES: Final = 1024 * 1024 * 1024
+PREFLIGHT_COPY_CHUNK_BYTES: Final = 1024 * 1024
+PREFLIGHT_SCHEMA_PROGRESS_INTERVAL: Final = 1_000
+MAX_PREFLIGHT_SCHEMA_PROGRESS_CALLBACKS: Final = 100_000
 _SQLITE_ASCII_LOWER_TRANSLATION: Final = str.maketrans(
     {chr(code): chr(code + 32) for code in range(ord("A"), ord("Z") + 1)}
 )
 _SQLITE_WHITESPACE: Final = frozenset(" \t\n\f\r")
+_DATABASE_INITIALIZATION_CONDITION: Final = threading.Condition()
+_INITIALIZING_DATABASES: Final[set[Path]] = set()
 
 
 class MigrationError(RuntimeError):
@@ -110,6 +125,14 @@ class MigrationError(RuntimeError):
 
 class UnsafeDatabasePathError(ValueError):
     """Raised when a database path would traverse a symbolic link."""
+
+
+class IntegrityCheckError(RuntimeError):
+    """Raised when SQLite cannot complete an integrity check safely."""
+
+
+class IntegrityCheckLimitError(IntegrityCheckError):
+    """Raised when SQLite integrity work exceeds its configured resource budget."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -545,6 +568,24 @@ def _validate_database_path(path: Path) -> Path:
     return candidate
 
 
+def _claim_fresh_database_initialization(database_path: Path) -> bool:
+    """Coordinate first creation without weakening preflight for existing stores."""
+
+    with _DATABASE_INITIALIZATION_CONDITION:
+        while database_path in _INITIALIZING_DATABASES:
+            _DATABASE_INITIALIZATION_CONDITION.wait()
+        if database_path.exists():
+            return False
+        _INITIALIZING_DATABASES.add(database_path)
+        return True
+
+
+def _finish_fresh_database_initialization(database_path: Path) -> None:
+    with _DATABASE_INITIALIZATION_CONDITION:
+        _INITIALIZING_DATABASES.remove(database_path)
+        _DATABASE_INITIALIZATION_CONDITION.notify_all()
+
+
 def _reject_symlink_components(path: Path) -> None:
     current = Path(path.anchor)
     for part in path.parts[1:]:
@@ -557,7 +598,9 @@ def _reject_symlink_components(path: Path) -> None:
             raise UnsafeDatabasePathError(f"database path must not traverse a symlink: {current}")
 
 
-def _configure_connection(connection: sqlite3.Connection, busy_timeout_ms: int) -> None:
+def _configure_connection_security(connection: sqlite3.Connection, busy_timeout_ms: int) -> None:
+    """Apply connection-local controls before inspecting untrusted schema state."""
+
     connection.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, MAX_SQLITE_VALUE_BYTES)
     connection.setlimit(sqlite3.SQLITE_LIMIT_SQL_LENGTH, MAX_SQLITE_SQL_BYTES)
     connection.setlimit(sqlite3.SQLITE_LIMIT_COLUMN, 100)
@@ -566,16 +609,277 @@ def _configure_connection(connection: sqlite3.Connection, busy_timeout_ms: int) 
     connection.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, 1_000)
     connection.setlimit(sqlite3.SQLITE_LIMIT_ATTACHED, 0)
     connection.setlimit(sqlite3.SQLITE_LIMIT_WORKER_THREADS, 0)
+    connection.setconfig(sqlite3.SQLITE_DBCONFIG_ENABLE_LOAD_EXTENSION, False)
+    connection.setconfig(sqlite3.SQLITE_DBCONFIG_TRUSTED_SCHEMA, False)
+    connection.setconfig(sqlite3.SQLITE_DBCONFIG_DEFENSIVE, True)
     connection.execute(f"PRAGMA busy_timeout = {busy_timeout_ms}")
     connection.execute("PRAGMA foreign_keys = ON")
     connection.execute("PRAGMA trusted_schema = OFF")
     connection.execute("PRAGMA mmap_size = 0")
+
+
+def _configure_connection(connection: sqlite3.Connection, busy_timeout_ms: int) -> None:
+    _configure_connection_security(connection, busy_timeout_ms)
     journal_mode = str(connection.execute("PRAGMA journal_mode = WAL").fetchone()[0]).lower()
     if journal_mode != "wal":
         raise MigrationError(f"SQLite refused WAL mode: {journal_mode}")
 
-    connection.setconfig(sqlite3.SQLITE_DBCONFIG_ENABLE_LOAD_EXTENSION, False)
-    connection.setconfig(sqlite3.SQLITE_DBCONFIG_TRUSTED_SCHEMA, False)
+
+def _integrity_diagnostics(
+    connection: sqlite3.Connection,
+    *,
+    quick: bool = False,
+    include_foreign_keys: bool = True,
+) -> tuple[str, ...]:
+    """Run bounded SQLite integrity work and return deterministic diagnostics."""
+
+    progress_calls = 0
+    budget_exhausted = False
+    handler_installed = False
+    total_diagnostic_bytes = 0
+    integrity: list[str] = []
+    foreign_keys: list[str] = []
+
+    def interrupt_expensive_check() -> int:
+        nonlocal budget_exhausted, progress_calls
+        progress_calls += 1
+        budget_exhausted = progress_calls > MAX_INTEGRITY_PROGRESS_CALLBACKS
+        return int(budget_exhausted)
+
+    def append_diagnostic(target: list[str], value: object) -> None:
+        nonlocal total_diagnostic_bytes
+        if len(integrity) + len(foreign_keys) >= MAX_INTEGRITY_DIAGNOSTICS:
+            raise IntegrityCheckLimitError(
+                f"SQLite integrity diagnostics exceed {MAX_INTEGRITY_DIAGNOSTICS} entries"
+            )
+        text = str(value)
+        encoded_size = len(text.encode("utf-8"))
+        if total_diagnostic_bytes + encoded_size > MAX_INTEGRITY_DIAGNOSTIC_BYTES:
+            raise IntegrityCheckLimitError(
+                f"SQLite integrity diagnostics exceed {MAX_INTEGRITY_DIAGNOSTIC_BYTES} UTF-8 bytes"
+            )
+        total_diagnostic_bytes += encoded_size
+        target.append(text)
+
+    try:
+        connection.set_progress_handler(interrupt_expensive_check, INTEGRITY_PROGRESS_INTERVAL)
+        handler_installed = True
+        pragma = "quick_check" if quick else "integrity_check"
+        rows = connection.execute(f"PRAGMA {pragma}({MAX_INTEGRITY_DIAGNOSTICS})")
+        for row in rows:
+            append_diagnostic(integrity, row[0])
+        if not integrity:
+            raise IntegrityCheckError("SQLite integrity check returned no diagnostics")
+
+        if include_foreign_keys:
+            rows = connection.execute("PRAGMA foreign_key_check")
+            for row in rows:
+                append_diagnostic(
+                    foreign_keys,
+                    f"foreign_key:{row[0]}:{row[1]}:{row[2]}:{row[3]}",
+                )
+    except IntegrityCheckError:
+        raise
+    except sqlite3.Error as error:
+        if budget_exhausted:
+            raise IntegrityCheckLimitError(
+                "SQLite integrity check exceeded the instruction budget"
+            ) from error
+        raise IntegrityCheckError("SQLite integrity check failed") from error
+    finally:
+        if handler_installed:
+            try:
+                connection.set_progress_handler(None, 0)
+            except sqlite3.Error as error:
+                raise IntegrityCheckError(
+                    "SQLite integrity check could not clear its progress handler"
+                ) from error
+
+    integrity.sort()
+    foreign_keys.sort()
+    return (*integrity, *foreign_keys)
+
+
+def _preflight_database_snapshot(
+    database_path: Path, busy_timeout_ms: int, *, immutable: bool
+) -> None:
+    parameters = "mode=ro&cache=private"
+    if immutable:
+        parameters += "&immutable=1"
+    try:
+        connection = sqlite3.connect(
+            f"{database_path.as_uri()}?{parameters}",
+            uri=True,
+            timeout=busy_timeout_ms / 1_000,
+            isolation_level=None,
+            check_same_thread=False,
+        )
+    except sqlite3.Error as error:
+        raise MigrationError("existing SQLite database could not be opened read-only") from error
+
+    try:
+        connection.row_factory = sqlite3.Row
+        _configure_connection_security(connection, busy_timeout_ms)
+        connection.execute("PRAGMA query_only = ON")
+        diagnostics = _integrity_diagnostics(connection, quick=True, include_foreign_keys=False)
+        if diagnostics != ("ok",):
+            raise IntegrityCheckError(
+                "existing SQLite database failed its preflight integrity check"
+            )
+        _validate_preflight_schema(connection)
+    except IntegrityCheckError, MigrationError:
+        raise
+    except sqlite3.Error as error:
+        raise MigrationError("existing SQLite database preflight failed") from error
+    finally:
+        connection.close()
+
+
+def _validate_preflight_schema(connection: sqlite3.Connection) -> None:
+    progress_calls = 0
+    budget_exhausted = False
+    handler_installed = False
+
+    def interrupt_expensive_validation() -> int:
+        nonlocal budget_exhausted, progress_calls
+        progress_calls += 1
+        budget_exhausted = progress_calls > MAX_PREFLIGHT_SCHEMA_PROGRESS_CALLBACKS
+        return int(budget_exhausted)
+
+    try:
+        connection.set_progress_handler(
+            interrupt_expensive_validation, PREFLIGHT_SCHEMA_PROGRESS_INTERVAL
+        )
+        handler_installed = True
+        migration_table = connection.execute(
+            "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'schema_migrations'"
+        ).fetchone()
+        if migration_table is None:
+            raise MigrationError("existing SQLite database is not a PraxisLedger store")
+        _validate_installed_schema(connection)
+    except IntegrityCheckError, MigrationError:
+        raise
+    except sqlite3.Error as error:
+        if budget_exhausted:
+            raise IntegrityCheckLimitError(
+                "existing SQLite schema validation exceeded the instruction budget"
+            ) from error
+        raise MigrationError("existing SQLite database schema validation failed") from error
+    finally:
+        if handler_installed:
+            try:
+                connection.set_progress_handler(None, 0)
+            except sqlite3.Error as error:
+                raise IntegrityCheckError(
+                    "SQLite schema validation could not clear its progress handler"
+                ) from error
+
+
+def _existing_regular_sidecar(path: Path) -> bool:
+    try:
+        mode = os.lstat(path).st_mode
+    except FileNotFoundError:
+        return False
+    if not stat.S_ISREG(mode):
+        raise MigrationError(f"existing SQLite sidecar must be a regular file: {path.name}")
+    return True
+
+
+def _require_existing_regular_database(path: Path) -> None:
+    """Reject special main files before SQLite can perform a blocking open."""
+
+    try:
+        mode = os.lstat(path).st_mode
+    except OSError as error:
+        raise MigrationError(
+            f"existing SQLite database could not be inspected: {path.name}"
+        ) from error
+    if not stat.S_ISREG(mode):
+        raise MigrationError(f"existing SQLite database must be a regular file: {path.name}")
+
+
+def _copy_preflight_file(source: Path, destination: Path, remaining: int) -> int:
+    source_flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
+    destination_flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_CLOEXEC", 0)
+    try:
+        source_fd = os.open(source, source_flags)
+    except OSError as error:
+        raise MigrationError(
+            f"existing SQLite snapshot file could not be opened: {source.name}"
+        ) from error
+
+    try:
+        metadata = os.fstat(source_fd)
+        if not stat.S_ISREG(metadata.st_mode):
+            raise MigrationError(f"existing SQLite snapshot file must be regular: {source.name}")
+        if metadata.st_size > remaining:
+            raise IntegrityCheckLimitError(
+                f"existing SQLite recovery snapshot exceeds {MAX_PREFLIGHT_SNAPSHOT_BYTES} bytes"
+            )
+        try:
+            destination_fd = os.open(destination, destination_flags, 0o600)
+        except OSError as error:
+            raise MigrationError(
+                "private SQLite preflight snapshot could not be created"
+            ) from error
+        try:
+            copied = 0
+            while copied < metadata.st_size:
+                chunk = os.read(
+                    source_fd,
+                    min(PREFLIGHT_COPY_CHUNK_BYTES, metadata.st_size - copied),
+                )
+                if not chunk:
+                    raise MigrationError(
+                        f"existing SQLite snapshot changed while reading: {source.name}"
+                    )
+                view = memoryview(chunk)
+                while view:
+                    written = os.write(destination_fd, view)
+                    if written <= 0:
+                        raise MigrationError("private SQLite preflight snapshot write failed")
+                    view = view[written:]
+                copied += len(chunk)
+            if os.read(source_fd, 1):
+                raise MigrationError(
+                    f"existing SQLite snapshot changed while reading: {source.name}"
+                )
+            return copied
+        except OSError as error:
+            raise MigrationError("private SQLite preflight snapshot failed") from error
+        finally:
+            os.close(destination_fd)
+    finally:
+        os.close(source_fd)
+
+
+def _preflight_existing_database(database_path: Path, busy_timeout_ms: int) -> None:
+    """Validate one existing database without mutating it or its sidecars."""
+
+    _require_existing_regular_database(database_path)
+    wal_path = Path(f"{database_path}-wal")
+    shm_path = Path(f"{database_path}-shm")
+    journal_path = Path(f"{database_path}-journal")
+    has_wal = _existing_regular_sidecar(wal_path)
+    _existing_regular_sidecar(shm_path)
+    if _existing_regular_sidecar(journal_path):
+        raise MigrationError(
+            "existing SQLite rollback journal requires an explicit recovery operation"
+        )
+
+    if not has_wal:
+        _preflight_database_snapshot(database_path, busy_timeout_ms, immutable=True)
+        return
+
+    with tempfile.TemporaryDirectory(prefix="praxisledger-sqlite-preflight-") as temporary:
+        snapshot_path = Path(temporary) / "ledger.sqlite3"
+        copied = _copy_preflight_file(database_path, snapshot_path, MAX_PREFLIGHT_SNAPSHOT_BYTES)
+        _copy_preflight_file(
+            wal_path,
+            Path(f"{snapshot_path}-wal"),
+            MAX_PREFLIGHT_SNAPSHOT_BYTES - copied,
+        )
+        _preflight_database_snapshot(snapshot_path, busy_timeout_ms, immutable=False)
 
 
 def _ensure_migration_table(connection: sqlite3.Connection) -> None:
@@ -587,10 +891,47 @@ def _applied_versions(connection: sqlite3.Connection) -> tuple[int, ...]:
 
 
 def _applied_history(connection: sqlite3.Connection) -> tuple[tuple[int, str], ...]:
+    summary = connection.execute(
+        """
+        SELECT count(*), coalesce(sum(
+            length(CAST(version AS BLOB)) + length(CAST(name AS BLOB))
+        ), 0)
+        FROM (
+            SELECT version, name
+            FROM schema_migrations
+            ORDER BY version
+            LIMIT ?
+        )
+        """,
+        (MAX_MIGRATION_HISTORY_ENTRIES + 1,),
+    ).fetchone()
+    if summary is None:
+        raise MigrationError("SQLite could not summarize migration history")
+    if int(summary[0]) > MAX_MIGRATION_HISTORY_ENTRIES:
+        raise MigrationError(
+            f"database has more than {MAX_MIGRATION_HISTORY_ENTRIES} migration entries"
+        )
+    if int(summary[1]) > MAX_MIGRATION_HISTORY_BYTES:
+        raise MigrationError(
+            f"database migration history exceeds {MAX_MIGRATION_HISTORY_BYTES} stored bytes"
+        )
     rows = connection.execute(
-        "SELECT version, name FROM schema_migrations ORDER BY version"
+        "SELECT version, name FROM schema_migrations ORDER BY version LIMIT ?",
+        (MAX_MIGRATION_HISTORY_ENTRIES + 1,),
     ).fetchall()
-    return tuple((int(row[0]), str(row[1])) for row in rows)
+    if len(rows) > MAX_MIGRATION_HISTORY_ENTRIES:
+        raise MigrationError(
+            f"database has more than {MAX_MIGRATION_HISTORY_ENTRIES} migration entries"
+        )
+    history: list[tuple[int, str]] = []
+    for row in rows:
+        version, name = row
+        if type(version) is not int:
+            raise MigrationError("database migration history contains a non-integer version")
+        if not isinstance(name, str):
+            raise MigrationError("database migration history contains a non-text name")
+        history.append((version, name))
+    return tuple(history)
 
 
 def _validate_migration_chain(migrations: Sequence[Migration]) -> None:
@@ -751,19 +1092,45 @@ def _normalize_schema_sql(sql: str) -> str:
 
 
 def _schema_document(connection: sqlite3.Connection) -> dict[str, object]:
+    summary = connection.execute(
+        """
+        SELECT count(*), coalesce(sum(
+            length(CAST(type AS BLOB))
+            + length(CAST(name AS BLOB))
+            + length(CAST(tbl_name AS BLOB))
+            + coalesce(length(CAST(sql AS BLOB)), 0)
+        ), 0)
+        FROM (
+            SELECT type, name, tbl_name, sql
+            FROM sqlite_schema
+            WHERE name NOT LIKE 'sqlite_%'
+            ORDER BY type, name, tbl_name
+            LIMIT ?
+        )
+        """,
+        (MAX_SCHEMA_OBJECTS + 1,),
+    ).fetchone()
+    if summary is None:
+        raise MigrationError("SQLite could not summarize installed schema")
+    if int(summary[0]) > MAX_SCHEMA_OBJECTS:
+        raise MigrationError(f"database has more than {MAX_SCHEMA_OBJECTS} schema objects")
+    if int(summary[1]) > MAX_SCHEMA_TEXT_BYTES:
+        raise MigrationError(f"database schema exceeds {MAX_SCHEMA_TEXT_BYTES} stored bytes")
     schema_rows = connection.execute(
         """
         SELECT type, name, tbl_name, sql
         FROM sqlite_schema
         WHERE name NOT LIKE 'sqlite_%'
         ORDER BY type, name, tbl_name
-        """
+        LIMIT ?
+        """,
+        (MAX_SCHEMA_OBJECTS + 1,),
     ).fetchall()
-    migrations = connection.execute(
-        "SELECT version, name FROM schema_migrations ORDER BY version"
-    ).fetchall()
+    if len(schema_rows) > MAX_SCHEMA_OBJECTS:
+        raise MigrationError(f"database has more than {MAX_SCHEMA_OBJECTS} schema objects")
+    migrations = _applied_history(connection)
     return {
-        "migrations": [[int(row[0]), str(row[1])] for row in migrations],
+        "migrations": [[version, name] for version, name in migrations],
         "schema": [
             [
                 str(row[0]),
@@ -2463,27 +2830,41 @@ class SQLiteLedgerRepository:
 
         timeout_ms = _validate_busy_timeout(busy_timeout_ms)
         database_path = _validate_database_path(Path(path))
-        existed = database_path.exists()
-        connection = sqlite3.connect(
-            database_path,
-            timeout=timeout_ms / 1_000,
-            isolation_level=None,
-            check_same_thread=False,
-        )
+        fresh_initialization = _claim_fresh_database_initialization(database_path)
         try:
-            connection.row_factory = sqlite3.Row
-            _configure_connection(connection, timeout_ms)
-            _ensure_migration_table(connection)
-            _validate_installed_schema(connection)
-            _apply_migrations(connection)
-            _validate_installed_schema(connection)
-            connection.setconfig(sqlite3.SQLITE_DBCONFIG_DEFENSIVE, True)
-        except BaseException:
-            connection.close()
-            raise
-        if not existed:
-            database_path.chmod(0o600)
-        return cls(database_path, connection)
+            if not fresh_initialization:
+                _preflight_existing_database(database_path, timeout_ms)
+            try:
+                connection = sqlite3.connect(
+                    database_path,
+                    timeout=timeout_ms / 1_000,
+                    isolation_level=None,
+                    check_same_thread=False,
+                )
+            except sqlite3.Error as error:
+                raise MigrationError("SQLite database could not be opened for migration") from error
+            try:
+                connection.row_factory = sqlite3.Row
+                _configure_connection(connection, timeout_ms)
+                _ensure_migration_table(connection)
+                _validate_installed_schema(connection)
+                _apply_migrations(connection)
+                _validate_installed_schema(connection)
+            except BaseException as error:
+                connection.close()
+                if not isinstance(error, Exception):
+                    raise
+                if isinstance(error, (IntegrityCheckError, MigrationError)):
+                    raise
+                if isinstance(error, sqlite3.Error):
+                    raise MigrationError("SQLite database migration failed") from error
+                raise
+            if fresh_initialization:
+                database_path.chmod(0o600)
+            return cls(database_path, connection)
+        finally:
+            if fresh_initialization:
+                _finish_fresh_database_initialization(database_path)
 
     @property
     def path(self) -> Path:
@@ -2514,15 +2895,9 @@ class SQLiteLedgerRepository:
         return _schema_fingerprint(self._connection)
 
     def integrity_check(self) -> tuple[str, ...]:
-        self._require_open()
-        diagnostics = sorted(
-            str(row[0]) for row in self._connection.execute("PRAGMA integrity_check").fetchall()
-        )
-        foreign_keys = self._connection.execute("PRAGMA foreign_key_check").fetchall()
-        diagnostics.extend(
-            sorted(f"foreign_key:{row[0]}:{row[1]}:{row[2]}:{row[3]}" for row in foreign_keys)
-        )
-        return tuple(diagnostics)
+        with self._write_lock:
+            self._require_open()
+            return _integrity_diagnostics(self._connection)
 
     def ledger_revision(self) -> str:
         """Return the deterministic fingerprint of current logical ledger state."""

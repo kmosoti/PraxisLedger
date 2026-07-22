@@ -179,10 +179,15 @@ def test_lexical_execution_budget_interrupts_before_partial_results(
     with Ledger.open(tmp_path / "ledger") as ledger:
         _ingest_fixture(ledger)
         ledger.rebuild_index()
+        request = _load(RETRIEVAL_FIXTURES / "lexical-request-v1.json")
         monkeypatch.setattr("praxisledger.sqlite_ledger.FTS_PROGRESS_INTERVAL", 1)
         monkeypatch.setattr("praxisledger.sqlite_ledger.MAX_FTS_PROGRESS_CALLBACKS", 0)
         with pytest.raises(RetrievalResourceLimitError, match="instruction budget"):
-            ledger.retrieve(_load(RETRIEVAL_FIXTURES / "lexical-request-v1.json"))
+            ledger.retrieve(request)
+
+        monkeypatch.setattr("praxisledger.sqlite_ledger.FTS_PROGRESS_INTERVAL", 1_000)
+        monkeypatch.setattr("praxisledger.sqlite_ledger.MAX_FTS_PROGRESS_CALLBACKS", 1_000)
+        assert ledger.retrieve(request).hits
 
 
 def test_stale_index_and_named_revision_fail_closed_while_exact_lookup_remains_available(

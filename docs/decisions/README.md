@@ -17,6 +17,7 @@ milestone.
 | [ADR-009](ADR-009-rule-planned-reasoning-and-portable-answer-projections.md) | Accepted | Fixed rule-planned reasoning and portable answer projections |
 | [ADR-010](ADR-010-runtime-evaluation-adapters-and-release-gates.md) | Accepted | Gold-blind runtime treatments and authenticated release gates |
 | [ADR-011](ADR-011-versioned-alpha-reasoning-and-structural-assessment.md) | Accepted | Additive v2 reasoning, structural assessment, and schema-bound Alpha gates |
+| [ADR-012](ADR-012-bounded-hostile-sqlite-preflight-and-integrity.md) | Accepted | Read-only hostile SQLite preflight and bounded typed integrity checks |
 
 New decisions use the next number. Do not rewrite an accepted record to hide a reversal; add a
 superseding ADR and link both directions.
