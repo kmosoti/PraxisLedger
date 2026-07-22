@@ -78,7 +78,16 @@ but its final reasoning treatment reports an unsupported-claim rate of `1.0` and
 contradiction, and abstention correctness. It is therefore evidence for threshold selection and
 bounded runtime follow-up, not evidence that Alpha has passed. The v2 correction retains those
 bytes unchanged. Owner policy approval, source-bound v2 evidence, and a passing CI gate remain
-outstanding.
+outstanding in the source correction itself.
+
+The separately reviewed Alpha exit package retains the exact v2 suite from published source
+revision `896cad06f1665d64f77d9bad99bb961acf049909`. Its approved policy requires final rule
+reasoning to preserve at least `0.8` evidence precision, `1.0` recall and citation integrity,
+`1.0` temporal, contradiction, and abstention correctness, and `0.0` unsupported claims. All
+seven checks pass. CI authenticates the retained suite, recomputes the decision, and byte-compares
+the result. Latency and wording remain non-binding, and calibration remains unavailable. These
+artifacts satisfy the Alpha evidence, policy, and enforcement prerequisites without changing the
+weak v1 evidence.
 
 ## Reproducibility
 

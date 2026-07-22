@@ -89,10 +89,11 @@ the exact policy and suite fingerprints and recomputes every decision.
 
 ### Publication boundary
 
-The corrected runtime source is published first while project status remains `mvp`. An exact suite
-must then be generated from that source commit. A separately reviewed policy/evidence package may
-select thesis-aligned thresholds, enable CI, and promote status only after the authenticated gate
-passes. The frozen corpus and first baseline bytes are never rewritten to make the correction pass.
+The corrected runtime source was published first as
+`896cad06f1665d64f77d9bad99bb961acf049909` while project status remained `mvp`. Its exact
+source-bound suite was then retained unchanged in a separately reviewed policy/evidence package.
+The thesis-aligned policy passes, CI recomputes the authenticated decision, and project status is
+therefore promoted to `alpha`. The frozen corpus and first baseline bytes remain unchanged.
 
 ## Consequences
 
@@ -105,8 +106,8 @@ passes. The frozen corpus and first baseline bytes are never rewritten to make t
   versioned payloads completely.
 - The adapter gains a narrow post-execution evidence surface, but treatments still cannot access
   gold fields or self-assess.
-- Alpha promotion requires source-bound v2 evidence and a passing policy; this ADR alone does not
-  change project status.
+- Alpha promotion is supported by the separately retained source-bound v2 evidence and passing
+  policy; this ADR's runtime correction alone did not change project status.
 
 ## Alternatives rejected
 

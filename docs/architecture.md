@@ -96,7 +96,8 @@ The package implements contract inspection, the SQLite evidence ledger, filesyst
 exact and lexical retrieval, evidence Markdown, temporal graph projection and traversal, fixed
 rule-planned reasoning, immutable replay, and Markdown/OKF v0.1 concept answer projections. The
 package also implements the PL-07b gold-blind runtime adapter, ordered seven-treatment suite,
-authenticated report verification, and fail-closed policy engine. The project remains at `mvp`
-until the first exact baseline is reviewed, numeric policy is explicitly approved, checked-in
-evidence passes CI, and the Alpha gate is enforced. Vector fallback, daemon transports,
-integrations, and model execution remain future boundaries.
+authenticated report verification, and fail-closed policy engine. The exact source-bound v2 suite
+passes the approved Alpha policy, and CI authenticates the retained reports and recomputes the
+retained gate decision. Project status is `alpha`. Vector fallback, calibration, compression,
+daemon transports, integrations, model execution, package release, and production fitness remain
+future boundaries.

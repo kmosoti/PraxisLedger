@@ -46,5 +46,21 @@ jobs:
         run: uv run ruff check .
       - name: Type check
         run: uv run ty check
+      - name: Verify Alpha release gate
+        run: |
+          alpha_gate_directory="$(mktemp -d)"
+          uv run praxisledger evaluate verify-suite \
+            --corpus fixtures/evaluation/corpus-v1.json \
+            --profile config/evaluation/runtime-profile-v1.json \
+            --suite release/alpha/evaluation/896cad06f1665d64f77d9bad99bb961acf049909/suite.json
+          uv run praxisledger evaluate gate \
+            --corpus fixtures/evaluation/corpus-v1.json \
+            --profile config/evaluation/runtime-profile-v1.json \
+            --suite release/alpha/evaluation/896cad06f1665d64f77d9bad99bb961acf049909/suite.json \
+            --policy config/evaluation/alpha-gate-policy-v2.json \
+            --output "$alpha_gate_directory/gate-result.json"
+          cmp \
+            "$alpha_gate_directory/gate-result.json" \
+            release/alpha/evaluation/896cad06f1665d64f77d9bad99bb961acf049909/gate-result.json
       - name: Run full test gate
         run: uv run pytest --cov=praxisledger --cov-report=term-missing -q

@@ -202,9 +202,9 @@ def test_embedded_sdk_exports_only_implemented_boundaries(tmp_path: Path) -> Non
     assert len(corpus.cases) == 8
 
 
-def test_mvp_status_reports_only_completed_end_to_end_capabilities() -> None:
+def test_alpha_status_reports_only_completed_end_to_end_capabilities() -> None:
     status = praxisledger.project_status()
-    assert status["milestone"] == "mvp"
+    assert status["milestone"] == "alpha"
     assert "sqlite-ledger" in status["implemented"]
     assert "artifact-ingestion" in status["implemented"]
     assert "lexical-retrieval" in status["implemented"]
@@ -212,7 +212,8 @@ def test_mvp_status_reports_only_completed_end_to_end_capabilities() -> None:
     assert "temporal-graph" in status["implemented"]
     assert "evidence-bound-reasoning" in status["implemented"]
     assert "okf-compatible-projection" in status["implemented"]
-    assert "alpha-evaluation-gate" in status["planned"]
+    assert "alpha-evaluation-gate" in status["implemented"]
+    assert "alpha-evaluation-gate" not in status["planned"]
 
 
 def test_ledger_close_attempts_both_resources_and_preserves_failures() -> None:

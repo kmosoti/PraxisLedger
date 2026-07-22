@@ -1,4 +1,4 @@
-"""Truthful project-status reporting after the PL-06 Alpha reasoning slice."""
+"""Truthful project-status reporting after the PL-07b Alpha exit gate."""
 
 from typing import Final, TypedDict
 
@@ -29,9 +29,9 @@ _IMPLEMENTED: Final[tuple[str, ...]] = (
     "temporal-graph",
     "evidence-bound-reasoning",
     "okf-compatible-projection",
+    "alpha-evaluation-gate",
 )
 _PLANNED: Final[tuple[str, ...]] = (
-    "alpha-evaluation-gate",
     "vector-fallback",
     "daemon-transports",
     "integrations",
@@ -39,13 +39,13 @@ _PLANNED: Final[tuple[str, ...]] = (
 
 
 def project_status() -> ProjectStatus:
-    """Return status without claiming the incomplete Alpha evaluation gate."""
+    """Return status after the authenticated Alpha evaluation gate passed."""
 
     return {
         "schema_version": "praxisledger.project-status/v1",
         "project": "PraxisLedger",
         "version": VERSION,
-        "milestone": "mvp",
+        "milestone": "alpha",
         "implemented": list(_IMPLEMENTED),
         "planned": list(_PLANNED),
     }

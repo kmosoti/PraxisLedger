@@ -8,7 +8,7 @@ def test_version_matches_installed_metadata() -> None:
     assert praxisledger.__version__ == version("praxisledger")
 
 
-def test_project_status_is_truthful_and_returns_fresh_lists() -> None:
+def test_project_status_reports_alpha_and_returns_fresh_lists() -> None:
     first = project_status()
     second = project_status()
 
@@ -16,7 +16,7 @@ def test_project_status_is_truthful_and_returns_fresh_lists() -> None:
         "schema_version": "praxisledger.project-status/v1",
         "project": "PraxisLedger",
         "version": "0.1.0.dev0",
-        "milestone": "mvp",
+        "milestone": "alpha",
         "implemented": [
             "contract-inspection",
             "versioned-contracts",
@@ -30,9 +30,9 @@ def test_project_status_is_truthful_and_returns_fresh_lists() -> None:
             "temporal-graph",
             "evidence-bound-reasoning",
             "okf-compatible-projection",
+            "alpha-evaluation-gate",
         ],
         "planned": [
-            "alpha-evaluation-gate",
             "vector-fallback",
             "daemon-transports",
             "integrations",

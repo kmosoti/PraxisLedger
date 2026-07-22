@@ -38,10 +38,10 @@ fixed rule-planned query classes, structured-claim answer compilation, contradic
 abstention, no-evidence handling, immutable replay capsules, and deterministic Markdown/OKF v0.1
 answer projections.
 
-The remaining Alpha exit gate is PL-07b: run the already reviewed gold corpus through the real
-reasoning boundary, retain exact evaluation provenance, and enforce the agreed fact-recovery,
-temporal-state, contradiction/supersession, capability-synthesis, unsupported-claim, and citation
-checks. Until that gate passes, project status remains `mvp`.
+PL-07b completed the Alpha exit gate. The reviewed gold corpus runs through the real reasoning
+boundary, exact source-bound provenance is retained, and CI enforces the approved precision,
+recall, temporal-state, contradiction/supersession, abstention, unsupported-claim, and citation
+checks. Project status is `alpha`.
 
 ## Beta
 

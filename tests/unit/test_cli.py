@@ -27,7 +27,7 @@ def test_status_defaults_to_json(capsys: pytest.CaptureFixture[str]) -> None:
 
     payload = json.loads(capsys.readouterr().out)
     assert payload["schema_version"] == "praxisledger.project-status/v1"
-    assert payload["milestone"] == "mvp"
+    assert payload["milestone"] == "alpha"
     assert "sqlite-ledger" in payload["implemented"]
     assert "temporal-graph" in payload["implemented"]
     assert "temporal-graph" not in payload["planned"]
@@ -37,10 +37,11 @@ def test_status_supports_explicit_text(capsys: pytest.CaptureFixture[str]) -> No
     assert main(["status", "--format", "text"]) == 0
 
     output = capsys.readouterr().out
-    assert "PraxisLedger 0.1.0.dev0 (mvp)" in output
+    assert "PraxisLedger 0.1.0.dev0 (alpha)" in output
     assert "implemented: contract-inspection, versioned-contracts, sqlite-ledger" in output
     assert "markdown-projection, temporal-graph, evidence-bound-reasoning" in output
-    assert "planned: alpha-evaluation-gate" in output
+    assert "okf-compatible-projection, alpha-evaluation-gate" in output
+    assert "planned: vector-fallback" in output
 
 
 def test_schema_list_defaults_to_versioned_json(capsys: pytest.CaptureFixture[str]) -> None:

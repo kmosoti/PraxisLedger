@@ -8,7 +8,12 @@ import pytest
 
 from praxisledger.evaluation import fingerprint_document, load_evaluation_corpus
 from praxisledger.evaluation_adapters import TREATMENTS, load_runtime_evaluation_profile
-from praxisledger.evaluation_gates import evaluate_evaluation_gate, parse_evaluation_gate_policy
+from praxisledger.evaluation_gates import (
+    evaluate_evaluation_gate,
+    load_evaluation_gate_policy,
+    load_evaluation_gate_result,
+    parse_evaluation_gate_policy,
+)
 from praxisledger.evaluation_runtime import load_evaluation_suite, run_runtime_evaluation_suite
 from praxisledger.ledger import Ledger
 
@@ -19,6 +24,9 @@ SOURCE_REVISION = "0123456789abcdef0123456789abcdef01234567"
 CHECKED_IN_BASELINE = (
     REPO_ROOT / "release/alpha/evaluation/0aa6906c565f19214bd69230635a6f4f8588a952/suite.json"
 )
+ALPHA_SOURCE_REVISION = "896cad06f1665d64f77d9bad99bb961acf049909"
+ALPHA_EVIDENCE_DIRECTORY = REPO_ROOT / f"release/alpha/evaluation/{ALPHA_SOURCE_REVISION}"
+ALPHA_POLICY = REPO_ROOT / "config/evaluation/alpha-gate-policy-v2.json"
 
 
 def test_frozen_corpus_runs_through_every_real_runtime_boundary(
@@ -184,3 +192,67 @@ def test_checked_in_first_runtime_baseline_authenticates_and_pins_functional_met
         assert metrics["brier_score"] is None
         assert metrics["confidence_accuracy_gap"] is None
         assert metrics["reliability_bins"] is None
+
+
+def test_checked_in_alpha_gate_authenticates_and_recomputes_exactly() -> None:
+    corpus_bytes = CORPUS_PATH.read_bytes()
+    corpus = load_evaluation_corpus(CORPUS_PATH)
+    profile = load_runtime_evaluation_profile(PROFILE_PATH, corpus)
+    suite_path = ALPHA_EVIDENCE_DIRECTORY / "suite.json"
+    gate_result_path = ALPHA_EVIDENCE_DIRECTORY / "gate-result.json"
+    suite = load_evaluation_suite(
+        suite_path,
+        corpus,
+        corpus_file_digest="sha256:" + hashlib.sha256(corpus_bytes).hexdigest(),
+        runtime_profile=profile,
+    )
+    policy = load_evaluation_gate_policy(ALPHA_POLICY)
+    retained_result = load_evaluation_gate_result(gate_result_path)
+    recomputed_result = evaluate_evaluation_gate(suite, policy)
+
+    assert hashlib.sha256(suite_path.read_bytes()).hexdigest() == (
+        "d653ee4fe62fb8e6af94cee25bbd724047270a6768e600656de66c99b1202093"
+    )
+    assert hashlib.sha256(ALPHA_POLICY.read_bytes()).hexdigest() == (
+        "d5d5e4442a54e035889135b422e411f88dfc48c47487d200c47aa1de7481dadd"
+    )
+    assert hashlib.sha256(gate_result_path.read_bytes()).hexdigest() == (
+        "de8878444bfb95c3f853f9f67b5edb133c627ae7e09af1bb39b58bc3a7571c28"
+    )
+    assert suite.source_revision == ALPHA_SOURCE_REVISION
+    assert suite.suite_id == "alpha-runtime-v2"
+    assert suite.suite_fingerprint == (
+        "sha256:275af06675f49e2d9d9bd98345e45910db47414411ead0a51e88ef4d1d9f4f2c"
+    )
+    assert policy.policy_id == "alpha-runtime-gate-policy-v2"
+    assert policy.policy_fingerprint == (
+        "sha256:a4054cbbcd1e9a9305bb31a370d67ec490210bf40b013e755141eb31640c0c9d"
+    )
+    assert retained_result == recomputed_result
+    assert retained_result.status == "passed"
+    assert retained_result.result_fingerprint == (
+        "sha256:c1feccef4219a3b0d76239b9564c99cba6a2c7fc820999326bc8e317360e66b5"
+    )
+    assert len(retained_result.checks) == 7
+    assert all(check.enforcement == "required" and check.passed for check in retained_result.checks)
+
+    rule_report = suite.reports[-1]
+    assert rule_report.treatment == "rule-reasoning"
+    assert rule_report.metrics() == {
+        "abstention_correctness_rate": 1.0,
+        "brier_score": None,
+        "calibration_case_count": 0,
+        "case_count": 8,
+        "citation_integrity_rate": 1.0,
+        "confidence_accuracy_gap": None,
+        "contradiction_correctness_rate": 1.0,
+        "cutoff_k": 10,
+        "evidence_precision_at_k": 0.8125,
+        "evidence_recall_at_k": 1.0,
+        "exact_match_rate": 0.0,
+        "latency": {"count": 8, "p50_ms": 16.858451, "p95_ms": 19.50293135},
+        "normalized_match_rate": 0.0,
+        "reliability_bins": None,
+        "temporal_correctness_rate": 1.0,
+        "unsupported_claim_rate": 0.0,
+    }
