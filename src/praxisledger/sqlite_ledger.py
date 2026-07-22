@@ -49,6 +49,19 @@ from praxisledger.ingestion import (
     validate_event_document,
 )
 from praxisledger.ledger import LedgerSettings
+from praxisledger.reasoning import (
+    MAX_REASON_RESULT_BYTES,
+    ReasoningError,
+    ReasoningExecutionConflictError,
+    ReasoningRevisionMismatchError,
+    ReasoningStorageError,
+    ReasonResult,
+    parse_reason_result_bytes,
+    replay_reason_result,
+)
+from praxisledger.reasoning import (
+    canonical_json as reasoning_canonical_json,
+)
 from praxisledger.retrieval import (
     FTS_PROGRESS_INTERVAL,
     MAX_FTS_PROGRESS_CALLBACKS,
@@ -77,7 +90,7 @@ from praxisledger.retrieval import (
     content_digest,
 )
 
-CURRENT_SCHEMA_VERSION: Final = 5
+CURRENT_SCHEMA_VERSION: Final = 6
 DEFAULT_BUSY_TIMEOUT_MS: Final = 5_000
 MAX_BUSY_TIMEOUT_MS: Final = 60_000
 MAX_SQLITE_VALUE_BYTES: Final = 32 * 1024 * 1024
@@ -469,6 +482,42 @@ _MIGRATIONS: Final[tuple[Migration, ...]] = (
                 graph_fingerprint TEXT NOT NULL UNIQUE
                     REFERENCES graph_snapshots(graph_fingerprint) ON DELETE RESTRICT
             ) STRICT, WITHOUT ROWID
+            """,
+        ),
+    ),
+    Migration(
+        version=6,
+        name="reasoning_executions",
+        statements=(
+            """
+            CREATE TABLE reasoning_executions (
+                execution_id TEXT PRIMARY KEY
+                    CHECK (
+                        length(execution_id) = 37
+                        AND substr(execution_id, 1, 5) = 'exec_'
+                        AND substr(execution_id, 6) NOT GLOB '*[^0-9a-f]*'
+                    ),
+                query_id TEXT NOT NULL
+                    CHECK (length(query_id) BETWEEN 5 AND 132
+                        AND substr(query_id, 1, 4) = 'qry_'),
+                ledger_revision TEXT NOT NULL
+                    CHECK (
+                        length(ledger_revision) = 71
+                        AND substr(ledger_revision, 1, 7) = 'sha256:'
+                        AND substr(ledger_revision, 8) NOT GLOB '*[^0-9a-f]*'
+                    ),
+                result_fingerprint TEXT NOT NULL UNIQUE
+                    CHECK (
+                        length(result_fingerprint) = 71
+                        AND substr(result_fingerprint, 1, 7) = 'sha256:'
+                        AND substr(result_fingerprint, 8) NOT GLOB '*[^0-9a-f]*'
+                    ),
+                result_json TEXT NOT NULL CHECK (json_valid(result_json))
+            ) STRICT
+            """,
+            """
+            CREATE INDEX reasoning_executions_query_revision
+            ON reasoning_executions(query_id, ledger_revision, execution_id)
             """,
         ),
     ),
@@ -2771,6 +2820,176 @@ class SQLiteLedgerRepository:
                         "could not fingerprint canonical graph evidence"
                     ) from error
                 raise GraphStorageError("could not read temporal graph snapshot") from error
+
+    def persist_reason_result(self, result: ReasonResult) -> tuple[ReasonResult, bool]:
+        """Immutably store one authenticated reasoning capsule in a single transaction."""
+
+        authenticated = replay_reason_result(result)
+        encoded = reasoning_canonical_json(authenticated.as_dict()).encode("utf-8")
+        if len(encoded) > MAX_REASON_RESULT_BYTES:
+            raise ReasoningStorageError(
+                f"reason result exceeds {MAX_REASON_RESULT_BYTES} stored UTF-8 bytes"
+            )
+        with self._write_lock:
+            self._require_open()
+            transaction_started = False
+            try:
+                self._connection.execute("BEGIN IMMEDIATE")
+                transaction_started = True
+                revision = _ledger_revision(self._connection)
+                if revision != authenticated.ledger_revision:
+                    raise ReasoningRevisionMismatchError(
+                        f"reason execution covers {authenticated.ledger_revision}, "
+                        f"current ledger is {revision}"
+                    )
+                for evidence in authenticated.selected_evidence:
+                    row = self._connection.execute(
+                        "SELECT 1 FROM observations WHERE event_id = ? AND observation_id = ?",
+                        (evidence.event_id, evidence.observation_id),
+                    ).fetchone()
+                    if row is None:
+                        raise ReasoningStorageError(
+                            "selected reasoning evidence no longer resolves: "
+                            f"{evidence.event_id}/{evidence.observation_id}"
+                        )
+                    if evidence.artifact_digest is not None:
+                        artifact = self._connection.execute(
+                            "SELECT 1 FROM artifacts WHERE digest = ?",
+                            (evidence.artifact_digest,),
+                        ).fetchone()
+                        if artifact is None:
+                            raise ReasoningStorageError(
+                                "selected reasoning artifact no longer resolves: "
+                                f"{evidence.artifact_digest}"
+                            )
+                existing = self._connection.execute(
+                    "SELECT CAST(result_json AS BLOB) FROM reasoning_executions "
+                    "WHERE execution_id = ?",
+                    (authenticated.execution_id,),
+                ).fetchone()
+                if existing is not None:
+                    stored_bytes = bytes(existing[0])
+                    stored = parse_reason_result_bytes(stored_bytes)
+                    if stored_bytes != encoded or stored != authenticated:
+                        raise ReasoningExecutionConflictError(
+                            f"execution {authenticated.execution_id} already has different content"
+                        )
+                    self._connection.execute("COMMIT")
+                    transaction_started = False
+                    return stored, False
+                self._connection.execute(
+                    """
+                    INSERT INTO reasoning_executions(
+                        execution_id, query_id, ledger_revision,
+                        result_fingerprint, result_json
+                    ) VALUES (?, ?, ?, ?, ?)
+                    """,
+                    (
+                        authenticated.execution_id,
+                        authenticated.request.query.query_id,
+                        authenticated.ledger_revision,
+                        authenticated.result_fingerprint,
+                        encoded.decode("utf-8"),
+                    ),
+                )
+                readback = self._connection.execute(
+                    "SELECT CAST(result_json AS BLOB) FROM reasoning_executions "
+                    "WHERE execution_id = ?",
+                    (authenticated.execution_id,),
+                ).fetchone()
+                if readback is None or bytes(readback[0]) != encoded:
+                    raise ReasoningStorageError(
+                        "persisted reason execution differs from prepared bytes"
+                    )
+                persisted = parse_reason_result_bytes(bytes(readback[0]))
+                if persisted != authenticated:
+                    raise ReasoningStorageError(
+                        "persisted reason execution differs from prepared state"
+                    )
+                self._connection.execute("COMMIT")
+                transaction_started = False
+                return persisted, True
+            except BaseException as error:
+                if transaction_started:
+                    self._connection.execute("ROLLBACK")
+                if isinstance(error, ReasoningError):
+                    raise
+                raise ReasoningStorageError(
+                    "could not atomically persist reason execution"
+                ) from error
+
+    def reasoning_result(self, execution_id: str) -> ReasonResult | None:
+        """Read and authenticate one immutable reasoning capsule by exact identity."""
+
+        if not (
+            isinstance(execution_id, str)
+            and len(execution_id) == 37
+            and execution_id.startswith("exec_")
+            and all(character in "0123456789abcdef" for character in execution_id[5:])
+        ):
+            raise ReasoningStorageError("execution_id must be exec_ followed by 32 lowercase hex")
+        with self._write_lock:
+            self._require_open()
+            transaction_started = False
+            try:
+                self._connection.execute("BEGIN")
+                transaction_started = True
+                summary = self._connection.execute(
+                    """
+                    SELECT count(*), coalesce(sum(
+                        length(CAST(execution_id AS BLOB))
+                        + length(CAST(query_id AS BLOB))
+                        + length(CAST(ledger_revision AS BLOB))
+                        + length(CAST(result_fingerprint AS BLOB))
+                        + length(CAST(result_json AS BLOB))
+                    ), 0)
+                    FROM reasoning_executions WHERE execution_id = ?
+                    """,
+                    (execution_id,),
+                ).fetchone()
+                if summary is None:
+                    raise ReasoningStorageError("could not summarize reasoning execution")
+                count, byte_count = int(summary[0]), int(summary[1])
+                if count == 0:
+                    self._connection.execute("COMMIT")
+                    transaction_started = False
+                    return None
+                if count != 1 or byte_count > MAX_REASON_RESULT_BYTES + 512:
+                    raise ReasoningStorageError("stored reasoning execution exceeds its bound")
+                row = self._connection.execute(
+                    """
+                    SELECT CAST(execution_id AS BLOB), CAST(query_id AS BLOB),
+                           CAST(ledger_revision AS BLOB),
+                           CAST(result_fingerprint AS BLOB), CAST(result_json AS BLOB)
+                    FROM reasoning_executions WHERE execution_id = ?
+                    """,
+                    (execution_id,),
+                ).fetchone()
+                if row is None:
+                    raise ReasoningStorageError("reasoning execution changed during bounded read")
+                result = parse_reason_result_bytes(bytes(row[4]))
+                stored_identity = _stored_utf8(row[0], "reasoning execution ID")
+                stored_query = _stored_utf8(row[1], "reasoning query ID")
+                stored_revision = _stored_utf8(row[2], "reasoning ledger revision")
+                stored_fingerprint = _stored_utf8(row[3], "reasoning result fingerprint")
+                if (
+                    stored_identity != result.execution_id
+                    or stored_query != result.request.query.query_id
+                    or stored_revision != result.ledger_revision
+                    or stored_fingerprint != result.result_fingerprint
+                ):
+                    raise ReasoningStorageError(
+                        "stored reasoning metadata does not match its capsule"
+                    )
+                self._connection.execute("COMMIT")
+                transaction_started = False
+                return result
+            except BaseException as error:
+                if transaction_started:
+                    self._connection.execute("ROLLBACK")
+                if isinstance(error, ReasoningError):
+                    raise
+                raise ReasoningStorageError("could not read reason execution") from error
 
     def lexical_index_state(self) -> IndexState | None:
         """Return persisted derived-index state without claiming freshness."""

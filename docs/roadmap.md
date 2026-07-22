@@ -33,9 +33,15 @@ and recovery tests. The bootstrap status payload changes only when these checks 
 
 **Outcome:** temporal graph and explicit reasoning operators answer cited benchmark queries.
 
-Deliverables include entities, edges, claims, validity and supersession folding, rule-planned
-operators, answer compilation, abstention, and a gold corpus covering fact recovery, temporal
-state, contradiction/supersession, and capability synthesis.
+Implemented slices now include entities, edges, claims, validity and supersession folding, four
+fixed rule-planned query classes, structured-claim answer compilation, contradiction and confidence
+abstention, no-evidence handling, immutable replay capsules, and deterministic Markdown/OKF v0.1
+answer projections.
+
+The remaining Alpha exit gate is PL-07b: run the already reviewed gold corpus through the real
+reasoning boundary, retain exact evaluation provenance, and enforce the agreed fact-recovery,
+temporal-state, contradiction/supersession, capability-synthesis, unsupported-claim, and citation
+checks. Until that gate passes, project status remains `mvp`.
 
 ## Beta
 

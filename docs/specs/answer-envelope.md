@@ -18,16 +18,23 @@ Every citation identifies an evidence event and inline observation. An artifact 
 when the cited observation is backed by raw content. Citation IDs must resolve against the exact
 ledger revision used for answer compilation.
 
-`derived_claim_ids` names claims materialized by or selected for the answer. These claims remain
-derived projections and cannot replace their citations.
+`derived_claim_ids` names the explicit structured graph claims selected for the answer. PL-06 does
+not infer or materialize a new claim from prose. Selected claims remain derived projections and
+cannot replace their citations.
 
 ## Replay
 
-The future runtime must record the query envelope, ledger revision, selected evidence set, planner
-and policy version, answer envelope, and any model execution context. Context compression may
-produce a working view but cannot discard the pre-compression evidence set.
+The runtime records the reason request, ledger revision, exact planner and policy identity,
+retrieval and traversal results, ordered selected evidence, source claims, active conflicts,
+lifecycle deltas, pre/post context fingerprints, answer, and a self-excluding result fingerprint.
+The v1 context policy is identity: pre- and post-compression records authenticate the same evidence
+set. `model_execution` is `null`. SQLite stores the complete bounded capsule as immutable derived
+state, and replay revalidates its nested operator-result contracts, identities, fingerprints, and
+selection links before reproducing answer compilation.
 
 ## Rendering
 
-JSON is the canonical machine envelope. Human text, HTML, Markdown, and OKF-compatible documents are
-renderings of the same envelope and must preserve citation and abstention semantics.
+JSON is the canonical machine envelope. The implemented human renderings are deterministic
+Markdown and a single OKF v0.1-compatible concept Markdown document. Both preserve status,
+confidence semantics, structured claims, citations, abstention, ledger revision, plan/policy
+identity, and execution fingerprint. A multi-file OKF bundle and HTML are not implemented.

@@ -1,0 +1,143 @@
+{
+  "schema_version": "praxisledger.reason_result/v1",
+  "ok": true,
+  "execution_id": "exec_438db7fcd1010f0f96c821ec918738dd",
+  "ledger_revision": "sha256:d0e4785f10b17ab0535fa8ddab61eab08dc9d54c23a4e6fad12d3622982c1956",
+  "index_fingerprint": null,
+  "graph_fingerprint": null,
+  "planner_version": "praxisledger.rule-planner/v1",
+  "policy_id": "reason_policy_default_v1",
+  "policy_fingerprint": "sha256:504dbc6e941b2a7bebc30c06623bd7d5fa1afec1681b3123bf7640b7dfa726cd",
+  "request": {
+    "schema_version": "praxisledger.reason_request/v1",
+    "request_id": "rsn_contract_fixture",
+    "ledger_revision": "sha256:d0e4785f10b17ab0535fa8ddab61eab08dc9d54c23a4e6fad12d3622982c1956",
+    "query": {
+      "schema_version": "praxisledger.query/v1",
+      "query_id": "qry_contract_fixture",
+      "query_text": "What observation was recorded?",
+      "query_class": "fact_recovery",
+      "retrieval": {"modes": ["exact"], "limit": 10}
+    },
+    "retrieval_request": {
+      "schema_version": "praxisledger.retrieval_request/v1",
+      "request_id": "ret_reason_contract_fixture",
+      "ledger_revision": "sha256:d0e4785f10b17ab0535fa8ddab61eab08dc9d54c23a4e6fad12d3622982c1956",
+      "exact": [
+        {
+          "kind": "observation",
+          "id": "obs_second_lexically",
+          "event_id": "evt_ingestion_fixture"
+        }
+      ],
+      "limit": 10
+    }
+  },
+  "plan": {
+    "plan_id": "plan_fact_recovery_v1",
+    "query_class": "fact_recovery",
+    "operators": [
+      "entity_resolution",
+      "artifact_lookup",
+      "chunk_retrieval",
+      "graph_expansion",
+      "time_filter",
+      "lifecycle_fold",
+      "contradiction_fold",
+      "evidence_aggregation",
+      "claim_derivation",
+      "answer_compilation",
+      "abstention"
+    ],
+    "requested_modes": ["exact"],
+    "planner_version": "praxisledger.rule-planner/v1",
+    "policy_fingerprint": "sha256:504dbc6e941b2a7bebc30c06623bd7d5fa1afec1681b3123bf7640b7dfa726cd",
+    "plan_fingerprint": "sha256:bc3ec4c538e051488345f2e67d055ee5852d80354ed878cfbd2147309d20bc6a"
+  },
+  "operator_results": {
+    "retrieval": {
+      "schema_version": "praxisledger.retrieval_result/v1",
+      "ok": true,
+      "request_id": "ret_reason_contract_fixture",
+      "ledger_revision": "sha256:d0e4785f10b17ab0535fa8ddab61eab08dc9d54c23a4e6fad12d3622982c1956",
+      "hits": [
+        {
+          "rank": 1,
+          "source_ref": "observation:evt_ingestion_fixture:obs_second_lexically",
+          "source": {
+            "kind": "observation",
+            "id": "obs_second_lexically",
+            "event_id": "evt_ingestion_fixture"
+          },
+          "chunk_ordinal": null,
+          "content": "The fixture preserves caller observation order.",
+          "citations": ["observation:evt_ingestion_fixture:obs_second_lexically"],
+          "stages": ["exact"],
+          "signals": {"exact_match": 1.0},
+          "source_metadata": {
+            "event_type": "document.ingested",
+            "observation_kind": "document.content"
+          }
+        }
+      ],
+      "result_fingerprint": "sha256:aef4484162a7058916b744d224c43acd949efd7f111a27705e62be58d3c2ef69"
+    },
+    "traversal": null
+  },
+  "selected_evidence": [
+    {
+      "event_id": "evt_ingestion_fixture",
+      "observation_id": "obs_second_lexically",
+      "artifact_digest": "sha256:3373229b218ac43dd6e36680fff001a7410543a578be816b9b6fb67a8052c882",
+      "content": "The fixture preserves caller observation order.",
+      "selected_by": ["artifact_lookup"]
+    }
+  ],
+  "source_claims": [],
+  "active_conflicts": [],
+  "lifecycle_deltas": [],
+  "pre_compression_context": {
+    "compression": "identity",
+    "evidence_refs": [
+      {
+        "event_id": "evt_ingestion_fixture",
+        "observation_id": "obs_second_lexically",
+        "artifact_digest": "sha256:3373229b218ac43dd6e36680fff001a7410543a578be816b9b6fb67a8052c882"
+      }
+    ],
+    "byte_size": 264,
+    "content_digest": "sha256:f5f409be2ded5e5437be45a1cf96552c088f6510354ce5a62998777f04c39466"
+  },
+  "post_compression_context": {
+    "compression": "identity",
+    "evidence_refs": [
+      {
+        "event_id": "evt_ingestion_fixture",
+        "observation_id": "obs_second_lexically",
+        "artifact_digest": "sha256:3373229b218ac43dd6e36680fff001a7410543a578be816b9b6fb67a8052c882"
+      }
+    ],
+    "byte_size": 264,
+    "content_digest": "sha256:f5f409be2ded5e5437be45a1cf96552c088f6510354ce5a62998777f04c39466"
+  },
+  "answer": {
+    "schema_version": "praxisledger.answer/v1",
+    "answer_id": "ans_438db7fcd1010f0f96c821ec918738dd",
+    "query_id": "qry_contract_fixture",
+    "status": "abstained",
+    "text": "Selected evidence contains no supported structured claim.",
+    "confidence": 0,
+    "citations": [
+      {
+        "event_id": "evt_ingestion_fixture",
+        "observation_id": "obs_second_lexically",
+        "artifact_digest": "sha256:3373229b218ac43dd6e36680fff001a7410543a578be816b9b6fb67a8052c882"
+      }
+    ],
+    "derived_claim_ids": [],
+    "compiled_at": "1970-01-01T00:00:00Z",
+    "abstention_reason": "Selected evidence contains no supported structured claim."
+  },
+  "model_execution": null,
+  "result_fingerprint": "sha256:b07c59f3752afcf6eb419bbe79e9c7f85641c1aaaa37ce495f6a66e5a009ca8b"
+}

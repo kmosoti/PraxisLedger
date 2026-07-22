@@ -1,0 +1,212 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.praxisledger.dev/v1/reason_result.schema.json",
+  "title": "PraxisLedger Reason Result v1",
+  "description": "Authenticated deterministic reasoning execution capsule or typed failure.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "ok"],
+  "properties": {
+    "schema_version": {"const": "praxisledger.reason_result/v1"},
+    "ok": {"type": "boolean"},
+    "request_id": {"type": "string", "pattern": "^rsn_[a-z0-9][a-z0-9._-]{0,127}$"},
+    "execution_id": {"$ref": "#/$defs/executionId"},
+    "ledger_revision": {"$ref": "#/$defs/digest"},
+    "index_fingerprint": {"$ref": "#/$defs/nullableDigest"},
+    "graph_fingerprint": {"$ref": "#/$defs/nullableDigest"},
+    "planner_version": {"const": "praxisledger.rule-planner/v1"},
+    "policy_id": {"const": "reason_policy_default_v1"},
+    "policy_fingerprint": {"$ref": "#/$defs/digest"},
+    "request": {"$ref": "https://schemas.praxisledger.dev/v1/reason_request.schema.json"},
+    "plan": {"$ref": "#/$defs/plan"},
+    "operator_results": {"$ref": "#/$defs/operatorResults"},
+    "selected_evidence": {
+      "type": "array", "maxItems": 100, "items": {"$ref": "#/$defs/selectedEvidence"}
+    },
+    "source_claims": {
+      "type": "array", "maxItems": 100,
+      "items": {"$ref": "https://schemas.praxisledger.dev/v1/claim.schema.json"}
+    },
+    "active_conflicts": {
+      "type": "array", "maxItems": 100, "items": {"$ref": "#/$defs/conflict"}
+    },
+    "lifecycle_deltas": {
+      "type": "array", "maxItems": 100, "items": {"$ref": "#/$defs/delta"}
+    },
+    "pre_compression_context": {"$ref": "#/$defs/context"},
+    "post_compression_context": {"$ref": "#/$defs/context"},
+    "answer": {"$ref": "https://schemas.praxisledger.dev/v1/answer.schema.json"},
+    "model_execution": {"type": "null"},
+    "result_fingerprint": {"$ref": "#/$defs/digest"},
+    "error": {"$ref": "#/$defs/error"}
+  },
+  "oneOf": [
+    {
+      "properties": {"ok": {"const": true}},
+      "required": [
+        "execution_id", "ledger_revision", "index_fingerprint", "graph_fingerprint",
+        "planner_version", "policy_id", "policy_fingerprint", "request", "plan",
+        "operator_results", "selected_evidence", "source_claims", "active_conflicts",
+        "lifecycle_deltas", "pre_compression_context", "post_compression_context",
+        "answer", "model_execution", "result_fingerprint"
+      ],
+      "not": {"anyOf": [{"required": ["request_id"]}, {"required": ["error"]}]}
+    },
+    {
+      "properties": {"ok": {"const": false}},
+      "required": ["error"],
+      "not": {
+        "anyOf": [
+          {"required": ["execution_id"]}, {"required": ["ledger_revision"]},
+          {"required": ["index_fingerprint"]}, {"required": ["graph_fingerprint"]},
+          {"required": ["planner_version"]}, {"required": ["policy_id"]},
+          {"required": ["policy_fingerprint"]}, {"required": ["request"]},
+          {"required": ["plan"]}, {"required": ["operator_results"]},
+          {"required": ["selected_evidence"]}, {"required": ["source_claims"]},
+          {"required": ["active_conflicts"]}, {"required": ["lifecycle_deltas"]},
+          {"required": ["pre_compression_context"]},
+          {"required": ["post_compression_context"]}, {"required": ["answer"]},
+          {"required": ["model_execution"]}, {"required": ["result_fingerprint"]}
+        ]
+      }
+    }
+  ],
+  "$defs": {
+    "digest": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+    "nullableDigest": {"oneOf": [{"$ref": "#/$defs/digest"}, {"type": "null"}]},
+    "executionId": {"type": "string", "pattern": "^exec_[0-9a-f]{32}$"},
+    "claimId": {"type": "string", "pattern": "^claim_[a-z0-9][a-z0-9._-]{0,127}$"},
+    "reference": {
+      "type": "object", "additionalProperties": false,
+      "required": ["event_id", "observation_id"],
+      "properties": {
+        "event_id": {"type": "string", "pattern": "^evt_[a-z0-9][a-z0-9._-]{0,127}$"},
+        "observation_id": {
+          "type": "string", "pattern": "^obs_[a-z0-9][a-z0-9._-]{0,127}$"
+        },
+        "artifact_digest": {"$ref": "#/$defs/digest"}
+      }
+    },
+    "operator": {
+      "enum": [
+        "entity_resolution", "artifact_lookup", "chunk_retrieval", "graph_expansion",
+        "time_filter", "lifecycle_fold", "contradiction_fold", "evidence_aggregation",
+        "claim_derivation", "delta_computation", "answer_compilation", "abstention"
+      ]
+    },
+    "plan": {
+      "type": "object", "additionalProperties": false,
+      "required": [
+        "plan_id", "query_class", "operators", "requested_modes", "planner_version",
+        "policy_fingerprint", "plan_fingerprint"
+      ],
+      "properties": {
+        "plan_id": {"type": "string", "pattern": "^plan_[a-z0-9][a-z0-9._-]{0,127}$"},
+        "query_class": {
+          "enum": [
+            "capability_synthesis", "contradiction_supersession", "fact_recovery",
+            "temporal_state"
+          ]
+        },
+        "operators": {
+          "type": "array", "minItems": 1, "maxItems": 12, "uniqueItems": true,
+          "items": {"$ref": "#/$defs/operator"}
+        },
+        "requested_modes": {
+          "type": "array", "minItems": 1, "maxItems": 4, "uniqueItems": true,
+          "items": {"enum": ["exact", "graph", "lexical", "temporal"]}
+        },
+        "planner_version": {"const": "praxisledger.rule-planner/v1"},
+        "policy_fingerprint": {"$ref": "#/$defs/digest"},
+        "plan_fingerprint": {"$ref": "#/$defs/digest"}
+      }
+    },
+    "operatorResults": {
+      "type": "object", "additionalProperties": false,
+      "required": ["retrieval", "traversal"],
+      "properties": {
+        "retrieval": {
+          "oneOf": [
+            {"type": "null"},
+            {"$ref": "https://schemas.praxisledger.dev/v1/retrieval_result.schema.json"}
+          ]
+        },
+        "traversal": {
+          "oneOf": [
+            {"type": "null"},
+            {"$ref": "https://schemas.praxisledger.dev/v1/traversal_result.schema.json"}
+          ]
+        }
+      }
+    },
+    "selectedEvidence": {
+      "type": "object", "additionalProperties": false,
+      "required": ["event_id", "observation_id", "content", "selected_by"],
+      "properties": {
+        "event_id": {"type": "string", "pattern": "^evt_[a-z0-9][a-z0-9._-]{0,127}$"},
+        "observation_id": {
+          "type": "string", "pattern": "^obs_[a-z0-9][a-z0-9._-]{0,127}$"
+        },
+        "artifact_digest": {"$ref": "#/$defs/digest"},
+        "content": {"type": "string", "minLength": 1, "maxLength": 262144},
+        "selected_by": {
+          "type": "array", "minItems": 1, "maxItems": 12, "uniqueItems": true,
+          "items": {"$ref": "#/$defs/operator"}
+        }
+      }
+    },
+    "conflict": {
+      "type": "object", "additionalProperties": false,
+      "required": ["left_claim_id", "right_claim_id", "effective_at", "evidence_refs"],
+      "properties": {
+        "left_claim_id": {"$ref": "#/$defs/claimId"},
+        "right_claim_id": {"$ref": "#/$defs/claimId"},
+        "effective_at": {"type": "string", "format": "date-time"},
+        "evidence_refs": {
+          "type": "array", "minItems": 1, "maxItems": 256, "uniqueItems": true,
+          "items": {"$ref": "#/$defs/reference"}
+        }
+      }
+    },
+    "delta": {
+      "type": "object", "additionalProperties": false,
+      "required": ["claim_id", "status", "effective_at", "evidence_refs"],
+      "properties": {
+        "claim_id": {"$ref": "#/$defs/claimId"},
+        "status": {"enum": ["retracted", "superseded"]},
+        "effective_at": {"type": "string", "format": "date-time"},
+        "replacement_claim_id": {"$ref": "#/$defs/claimId"},
+        "evidence_refs": {
+          "type": "array", "minItems": 1, "maxItems": 256, "uniqueItems": true,
+          "items": {"$ref": "#/$defs/reference"}
+        }
+      }
+    },
+    "context": {
+      "type": "object", "additionalProperties": false,
+      "required": ["compression", "evidence_refs", "byte_size", "content_digest"],
+      "properties": {
+        "compression": {"const": "identity"},
+        "evidence_refs": {
+          "type": "array", "maxItems": 100, "uniqueItems": true,
+          "items": {"$ref": "#/$defs/reference"}
+        },
+        "byte_size": {"type": "integer", "minimum": 2, "maximum": 4194304},
+        "content_digest": {"$ref": "#/$defs/digest"}
+      }
+    },
+    "error": {
+      "type": "object", "additionalProperties": false,
+      "required": ["code", "message"],
+      "properties": {
+        "code": {
+          "enum": [
+            "invalid_request", "resource_limit", "revision_mismatch", "replay_mismatch",
+            "execution_conflict", "stale_index", "stale_graph", "storage_failure"
+          ]
+        },
+        "message": {"type": "string", "minLength": 1, "maxLength": 4096}
+      }
+    }
+  }
+}

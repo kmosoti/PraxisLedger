@@ -1,0 +1,13 @@
+{
+  "schema_version": "praxisledger.reason_request/v1",
+  "request_id": "rsn_caller_plan",
+  "ledger_revision": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+  "query": {
+    "schema_version": "praxisledger.query/v1",
+    "query_id": "qry_caller_plan",
+    "query_text": "Run my custom plan.",
+    "query_class": "fact_recovery",
+    "retrieval": {"modes": ["exact"], "limit": 1}
+  },
+  "plan": ["answer_compilation"]
+}

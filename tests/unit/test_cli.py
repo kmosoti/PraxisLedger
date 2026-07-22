@@ -14,6 +14,7 @@ from praxisledger.ledger import Ledger
 REPO_ROOT = Path(__file__).parents[2]
 INGESTION_FIXTURES = REPO_ROOT / "fixtures/ingestion"
 RETRIEVAL_FIXTURES = REPO_ROOT / "fixtures/retrieval"
+REASON_FIXTURES = REPO_ROOT / "fixtures/reasoning"
 
 
 def test_status_defaults_to_json(capsys: pytest.CaptureFixture[str]) -> None:
@@ -33,8 +34,8 @@ def test_status_supports_explicit_text(capsys: pytest.CaptureFixture[str]) -> No
     output = capsys.readouterr().out
     assert "PraxisLedger 0.1.0.dev0 (mvp)" in output
     assert "implemented: contract-inspection, versioned-contracts, sqlite-ledger" in output
-    assert "markdown-projection, temporal-graph" in output
-    assert "planned: evidence-bound-reasoning" in output
+    assert "markdown-projection, temporal-graph, evidence-bound-reasoning" in output
+    assert "planned: alpha-evaluation-gate" in output
 
 
 def test_schema_list_defaults_to_versioned_json(capsys: pytest.CaptureFixture[str]) -> None:
@@ -635,6 +636,27 @@ def test_new_commands_map_open_failures_and_index_content_failures(
             "sha256:" + "1" * 64,
             "--output",
             str(tmp_path / "unused.md"),
+        ],
+        [
+            "reason",
+            "--application-directory",
+            str(not_a_directory),
+            "--request",
+            str(REASON_FIXTURES / "fact-request-v1.json"),
+        ],
+        [
+            "project",
+            "reasoning",
+            "--application-directory",
+            str(not_a_directory),
+            "--execution-id",
+            "exec_" + "1" * 32,
+            "--ledger-revision",
+            "sha256:" + "1" * 64,
+            "--kind",
+            "markdown",
+            "--output",
+            str(tmp_path / "unused-reason.md"),
         ],
     ):
         assert main(arguments) == 5

@@ -36,23 +36,29 @@ flowchart LR
 - Answers are derived envelopes. They are never silently written back as observations.
 
 Given the same canonical events, accepted schema versions, and projection code, graph state and
-answers must be replayable. Any nondeterministic model synthesis must record the exact selected
-evidence and execution context before it can be evaluated.
+answers are replayable. PL-06 records the request, fixed plan and policy, retrieval and traversal
+outputs, selected evidence, structured claims, conflict and lifecycle state, identity context,
+answer, and fingerprints in an immutable SQLite execution capsule. Replay revalidates the capsule,
+including nested retrieval/traversal contracts, identities, and self-fingerprints, and reruns pure
+answer compilation without requiring an older graph or lexical index. Model execution is disabled
+and recorded as `null`.
 
 ## Intended runtime boundaries
 
-The embedded library will own domain models and application operations. Ports will isolate the
-ledger, artifact store, search index, clock, digest implementation, graph projector, reasoner, and
-document projector. SQLite, the filesystem CAS, and Markdown will be default adapters.
+The embedded library owns domain models and application operations. Ports isolate the ledger,
+artifact store, search index, digest implementation, graph projector, and document projector.
+SQLite, the filesystem CAS, FTS5, and Markdown are the implemented adapters. The current reasoner
+is a standard-library rule planner over typed retrieval and graph results, not a model adapter.
 
 An optional local daemon may later wrap the same application operations for a single-writer,
 many-reader process. HTTP or MCP endpoints cannot define semantics that the SDK does not expose.
 
 ## Storage posture
 
-The MVP will use SQLite in WAL mode for local concurrency while retaining a single-writer
-discipline. FTS5 supplies lexical retrieval. Extension loading stays disabled. Raw artifact bytes
-live outside SQLite in a digest-addressed tree; normalized metadata and chunks live in SQLite.
+The MVP uses SQLite in WAL mode for local concurrency while retaining a single-writer discipline.
+FTS5 supplies lexical retrieval. Extension loading stays disabled. Raw artifact bytes live outside
+SQLite in a digest-addressed tree; normalized metadata and chunks live in SQLite. Reasoning
+capsules are bounded derived rows: they do not alter canonical evidence or `ledger_revision`.
 
 Compression is a storage encoding, not identity. Digests are computed over original bytes, and raw
 content remains recoverable. Dictionary policies require measured fixture corpora.
@@ -66,11 +72,16 @@ content remains recoverable. Dictionary policies require measured fixture corpor
 5. supersession and contradiction folding;
 6. optional, explicitly enabled vector fallback.
 
-The planner initially maps supported query classes to explicit operators. It does not let a model
-invent arbitrary joins or SQL.
+The planner maps each supported query class to one versioned operator chain. Callers supply typed
+retrieval operands separately from query prose and cannot inject, remove, or reorder operators.
+Only active structured graph claims can compile an answer; unresolved conflict, insufficient
+support, or low confidence yields explicit abstention.
 
-## Bootstrap implementation
+## Current implementation boundary
 
-The current package implements only project status and bundled-contract inspection. The schemas
-make future boundaries reviewable without introducing fake storage, service, adapter, or reasoning
-modules.
+The package implements contract inspection, the SQLite evidence ledger, filesystem CAS, ingestion,
+exact and lexical retrieval, evidence Markdown, temporal graph projection and traversal, fixed
+rule-planned reasoning, immutable replay, and Markdown/OKF v0.1 concept answer projections. The
+project remains at `mvp` until the PL-07b Alpha evaluation gate exercises these operators against
+the reviewed corpus. Vector fallback, daemon transports, integrations, and model execution remain
+future boundaries.

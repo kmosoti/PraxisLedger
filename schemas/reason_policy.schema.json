@@ -1,0 +1,74 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.praxisledger.dev/v1/reason_policy.schema.json",
+  "title": "PraxisLedger Reason Policy v1",
+  "description": "Inspection-only declaration of the built-in bounded rule planner.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version", "policy_id", "planner_version", "plans", "bounds",
+    "claim_policy", "compression", "model_adapter"
+  ],
+  "properties": {
+    "schema_version": {"const": "praxisledger.reason_policy/v1"},
+    "policy_id": {"const": "reason_policy_default_v1"},
+    "planner_version": {"const": "praxisledger.rule-planner/v1"},
+    "plans": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "capability_synthesis", "contradiction_supersession", "fact_recovery",
+        "temporal_state"
+      ],
+      "properties": {
+        "capability_synthesis": {
+          "const": [
+            "entity_resolution", "artifact_lookup", "chunk_retrieval", "graph_expansion",
+            "time_filter", "lifecycle_fold", "contradiction_fold", "evidence_aggregation",
+            "claim_derivation", "delta_computation", "answer_compilation", "abstention"
+          ]
+        },
+        "contradiction_supersession": {
+          "const": [
+            "entity_resolution", "artifact_lookup", "chunk_retrieval", "graph_expansion",
+            "time_filter", "lifecycle_fold", "contradiction_fold", "delta_computation",
+            "evidence_aggregation", "claim_derivation", "answer_compilation", "abstention"
+          ]
+        },
+        "fact_recovery": {
+          "const": [
+            "entity_resolution", "artifact_lookup", "chunk_retrieval", "graph_expansion",
+            "time_filter", "lifecycle_fold", "contradiction_fold", "evidence_aggregation",
+            "claim_derivation", "answer_compilation", "abstention"
+          ]
+        },
+        "temporal_state": {
+          "const": [
+            "entity_resolution", "artifact_lookup", "chunk_retrieval", "graph_expansion",
+            "time_filter", "lifecycle_fold", "contradiction_fold", "evidence_aggregation",
+            "claim_derivation", "delta_computation", "answer_compilation", "abstention"
+          ]
+        }
+      }
+    },
+    "bounds": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "max_selected_evidence", "max_source_claims", "max_active_conflicts", "max_context_bytes",
+        "max_answer_characters", "max_graph_depth"
+      ],
+      "properties": {
+        "max_selected_evidence": {"const": 100},
+        "max_source_claims": {"const": 100},
+        "max_active_conflicts": {"const": 100},
+        "max_context_bytes": {"const": 4194304},
+        "max_answer_characters": {"const": 10000},
+        "max_graph_depth": {"const": 2}
+      }
+    },
+    "claim_policy": {"const": "structured_claims_only"},
+    "compression": {"const": "identity"},
+    "model_adapter": {"const": "disabled"}
+  }
+}

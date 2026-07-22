@@ -28,10 +28,11 @@ def test_project_status_is_truthful_and_returns_fresh_lists() -> None:
             "lexical-retrieval",
             "markdown-projection",
             "temporal-graph",
-        ],
-        "planned": [
             "evidence-bound-reasoning",
             "okf-compatible-projection",
+        ],
+        "planned": [
+            "alpha-evaluation-gate",
             "vector-fallback",
             "daemon-transports",
             "integrations",

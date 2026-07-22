@@ -42,6 +42,22 @@ from praxisledger.ingestion import (
     validate_event_document,
 )
 from praxisledger.markdown_projection import ProjectionReceipt, publish_markdown_projection
+from praxisledger.reason_projection import (
+    ReasonProjectionKind,
+    ReasonProjectionReceipt,
+    publish_reason_projection,
+)
+from praxisledger.reasoning import (
+    ReasoningRevisionMismatchError,
+    ReasoningStorageError,
+    ReasonRequest,
+    ReasonResult,
+    build_reason_result,
+    default_reason_policy,
+    parse_reason_request,
+    replay_reason_result,
+    traversal_request_document,
+)
 from praxisledger.retrieval import (
     MAX_INDEX_ENTRIES,
     MAX_INDEX_TEXT_BYTES,
@@ -114,6 +130,12 @@ class LedgerRepository(Protocol):
 
     def graph_snapshot(self, graph_fingerprint: str) -> GraphSnapshot:
         """Return the current fresh graph snapshot matching the exact fingerprint."""
+
+    def persist_reason_result(self, result: ReasonResult) -> tuple[ReasonResult, bool]:
+        """Immutably store or exactly match one reasoning execution capsule."""
+
+    def reasoning_result(self, execution_id: str) -> ReasonResult | None:
+        """Return one authenticated stored reasoning execution if present."""
 
     def lexical_index_state(self) -> IndexState | None:
         """Return derived lexical-index state without claiming freshness."""
@@ -397,6 +419,69 @@ class Ledger:
         )
         snapshot = self.repository.graph_snapshot(parsed.graph_fingerprint)
         return traverse_graph(snapshot, parsed)
+
+    def reason(self, request: ReasonRequest | Mapping[str, object]) -> ReasonResult:
+        """Execute, authenticate, and immutably record one fixed rule-planned query."""
+
+        parsed = parse_reason_request(
+            request.as_dict() if isinstance(request, ReasonRequest) else request
+        )
+        evidence = self.repository.evidence_snapshot()
+        if evidence.ledger_revision != parsed.ledger_revision:
+            raise ReasoningRevisionMismatchError(
+                f"reason request names {parsed.ledger_revision}, "
+                f"current ledger is {evidence.ledger_revision}"
+            )
+        retrieval_result = (
+            None if parsed.retrieval_request is None else self.retrieve(parsed.retrieval_request)
+        )
+        index_fingerprint: str | None = None
+        if "lexical" in parsed.query.modes:
+            index_state = self.repository.lexical_index_state()
+            if index_state is None or index_state.ledger_revision != parsed.ledger_revision:
+                raise ReasoningStorageError("lexical index state changed during reason execution")
+            index_fingerprint = index_state.index_fingerprint
+        traversal_result: TraversalResult | None = None
+        graph_fingerprint: str | None = None
+        if {"graph", "temporal"}.intersection(parsed.query.modes):
+            graph_state = self.repository.graph_projection_state()
+            if graph_state is None:
+                raise ReasoningStorageError("temporal graph has not been built for this ledger")
+            graph_fingerprint = graph_state.graph_fingerprint
+            traversal_result = self.traverse_graph(
+                traversal_request_document(parsed, graph_fingerprint)
+            )
+        result = build_reason_result(
+            parsed,
+            evidence,
+            retrieval_result=retrieval_result,
+            traversal_result=traversal_result,
+            index_fingerprint=index_fingerprint,
+            graph_fingerprint=graph_fingerprint,
+            policy=default_reason_policy(),
+        )
+        persisted, _ = self.repository.persist_reason_result(result)
+        return persisted
+
+    def replay_reasoning(self, execution_id: str) -> ReasonResult:
+        """Load and purely reproduce one immutable reasoning capsule."""
+
+        result = self.repository.reasoning_result(execution_id)
+        if result is None:
+            raise ReasoningStorageError(f"reason execution does not exist: {execution_id}")
+        return replay_reason_result(result)
+
+    def project_reasoning(
+        self,
+        execution_id: str,
+        ledger_revision: str,
+        kind: ReasonProjectionKind,
+        output_path: str | Path,
+    ) -> ReasonProjectionReceipt:
+        """Replay-check and publish one revision-bound answer projection."""
+
+        result = self.replay_reasoning(execution_id)
+        return publish_reason_projection(result, ledger_revision, kind, output_path)
 
     def _resolve_lexical_content(self, source: LexicalSource) -> str:
         if source.source_kind == "artifact":

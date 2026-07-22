@@ -1,0 +1,37 @@
+{
+  "schema_version": "praxisledger.reason_request/v1",
+  "request_id": "rsn_contradiction_current",
+  "ledger_revision": "sha256:745c9400b7c99154b6406fb2fb82b062b7aad75e49362b5f16ccc6e9e73b84df",
+  "query": {
+    "schema_version": "praxisledger.query/v1",
+    "query_id": "qry_contradiction_current",
+    "query_text": "Is Alpha's current mode unambiguous?",
+    "query_class": "contradiction_supersession",
+    "as_of": "2026-05-01T00:00:00Z",
+    "entity_ids": ["ent_alpha"],
+    "retrieval": {"modes": ["exact", "graph", "temporal"], "limit": 10}
+  },
+  "retrieval_request": {
+    "schema_version": "praxisledger.retrieval_request/v1",
+    "request_id": "ret_reason_contradiction_current",
+    "ledger_revision": "sha256:745c9400b7c99154b6406fb2fb82b062b7aad75e49362b5f16ccc6e9e73b84df",
+    "exact": [
+      {
+        "kind": "observation",
+        "id": "obs_claim_mode_new",
+        "event_id": "evt_graph_march"
+      },
+      {
+        "kind": "observation",
+        "id": "obs_claim_mode_other",
+        "event_id": "evt_graph_april"
+      },
+      {
+        "kind": "observation",
+        "id": "obs_claim_mode_conflict",
+        "event_id": "evt_graph_april"
+      }
+    ],
+    "limit": 10
+  }
+}

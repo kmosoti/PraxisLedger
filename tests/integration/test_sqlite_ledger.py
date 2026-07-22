@@ -53,6 +53,7 @@ EXPECTED_TABLES = (
     "projected_edges",
     "projected_entities",
     "projection_metadata",
+    "reasoning_executions",
     "schema_migrations",
 )
 
@@ -118,6 +119,7 @@ def test_reopen_is_idempotent_and_schema_fingerprint_is_reproducible(tmp_path: P
         (3, "observation_order"),
         (4, "lexical_retrieval"),
         (5, "temporal_graph_projection"),
+        (6, "reasoning_executions"),
     ]
 
 
@@ -158,7 +160,7 @@ def test_checked_in_v1_fixture_upgrades_without_losing_identity(tmp_path: Path) 
         "obs_migration_fixture",
         "ent_migration_fixture",
     )
-    assert versions == [(1,), (2,), (3,), (4,), (5,)]
+    assert versions == [(1,), (2,), (3,), (4,), (5,), (6,)]
 
 
 def test_v3_migration_backfills_legacy_observation_order_deterministically(
@@ -330,21 +332,21 @@ def test_failed_migration_rolls_back_schema_and_version(tmp_path: Path) -> None:
         _configure_connection(connection, 1_000)
         _ensure_migration_table(connection)
         broken = Migration(
-            version=6,
+            version=7,
             name="broken",
             statements=(
                 "CREATE TABLE migration_should_rollback(value TEXT) STRICT",
                 "THIS IS NOT SQL",
             ),
         )
-        with pytest.raises(MigrationError, match=r"migration 6 .* failed"):
+        with pytest.raises(MigrationError, match=r"migration 7 .* failed"):
             _apply_migrations(connection, (*_current_migrations(), broken))
 
         table = connection.execute(
             "SELECT name FROM sqlite_schema WHERE name = 'migration_should_rollback'"
         ).fetchone()
         version = connection.execute(
-            "SELECT version FROM schema_migrations WHERE version = 6"
+            "SELECT version FROM schema_migrations WHERE version = 7"
         ).fetchone()
         assert table is None
         assert version is None
@@ -402,6 +404,7 @@ def test_interrupted_migration_rolls_back_and_recovers_on_reopen(tmp_path: Path)
         (3, "observation_order"),
         (4, "lexical_retrieval"),
         (5, "temporal_graph_projection"),
+        (6, "reasoning_executions"),
     ]
 
 
@@ -665,6 +668,7 @@ def test_close_is_idempotent_and_migration_names_are_ordered(tmp_path: Path) -> 
         "observation_order",
         "lexical_retrieval",
         "temporal_graph_projection",
+        "reasoning_executions",
     )
 
 

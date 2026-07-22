@@ -1,0 +1,19 @@
+{
+  "schema_version": "praxisledger.reason_request/v1",
+  "request_id": "rsn_no_evidence",
+  "ledger_revision": "sha256:745c9400b7c99154b6406fb2fb82b062b7aad75e49362b5f16ccc6e9e73b84df",
+  "query": {
+    "schema_version": "praxisledger.query/v1",
+    "query_id": "qry_no_evidence",
+    "query_text": "What evidence exists for the missing event?",
+    "query_class": "fact_recovery",
+    "retrieval": {"modes": ["exact"], "limit": 10}
+  },
+  "retrieval_request": {
+    "schema_version": "praxisledger.retrieval_request/v1",
+    "request_id": "ret_reason_no_evidence",
+    "ledger_revision": "sha256:745c9400b7c99154b6406fb2fb82b062b7aad75e49362b5f16ccc6e9e73b84df",
+    "exact": [{"kind": "event", "id": "evt_missing"}],
+    "limit": 10
+  }
+}

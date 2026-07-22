@@ -1,0 +1,13 @@
+{
+  "schema_version": "praxisledger.reason_projection_result/v1",
+  "ok": true,
+  "projection_kind": "okf_v0.1",
+  "ledger_revision": "sha256:d0e4785f10b17ab0535fa8ddab61eab08dc9d54c23a4e6fad12d3622982c1956",
+  "execution_id": "exec_0617ce05e747627633b29522e39b39cc",
+  "answer_id": "ans_0617ce05e747627633b29522e39b39cc",
+  "reason_result_fingerprint": "sha256:3a392e0a11a121d59b6baeaf3c65447c8f3a8f99d81018e666a288341af4b470",
+  "output_path": "/tmp/praxisledger-answer.md",
+  "content_digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+  "byte_size": 1024,
+  "projection_fingerprint": "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+}

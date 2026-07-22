@@ -1,0 +1,21 @@
+{
+  "schema_version": "praxisledger.reason_request/v1",
+  "request_id": "rsn_capability_historical",
+  "ledger_revision": "sha256:745c9400b7c99154b6406fb2fb82b062b7aad75e49362b5f16ccc6e9e73b84df",
+  "query": {
+    "schema_version": "praxisledger.query/v1",
+    "query_id": "qry_capability_historical",
+    "query_text": "Which declared capabilities did Alpha have on 2026-02-01?",
+    "query_class": "capability_synthesis",
+    "as_of": "2026-02-01T00:00:00Z",
+    "entity_ids": ["ent_alpha"],
+    "retrieval": {"modes": ["lexical", "graph", "temporal"], "limit": 10}
+  },
+  "retrieval_request": {
+    "schema_version": "praxisledger.retrieval_request/v1",
+    "request_id": "ret_reason_capability_historical",
+    "ledger_revision": "sha256:745c9400b7c99154b6406fb2fb82b062b7aad75e49362b5f16ccc6e9e73b84df",
+    "lexical": {"match": "all", "phrases": ["Alpha used legacy mode."]},
+    "limit": 10
+  }
+}

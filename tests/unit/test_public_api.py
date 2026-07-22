@@ -14,6 +14,8 @@ def _round_trip_artifact(store: praxisledger.ArtifactStore, data: bytes) -> byte
 
 def test_embedded_sdk_exports_only_implemented_boundaries(tmp_path: Path) -> None:
     assert set(praxisledger.__all__) == {
+        "ActiveConflict",
+        "AnswerEnvelope",
         "ArtifactAudit",
         "ArtifactAuditFinding",
         "ArtifactAuditLimitError",
@@ -30,6 +32,7 @@ def test_embedded_sdk_exports_only_implemented_boundaries(tmp_path: Path) -> Non
         "CaseResult",
         "ClaimAssessment",
         "ClaimConflict",
+        "ContextRecord",
         "CorpusValidationError",
         "EvaluationAdapter",
         "EvaluationCase",
@@ -67,6 +70,7 @@ def test_embedded_sdk_exports_only_implemented_boundaries(tmp_path: Path) -> Non
         "LedgerSettings",
         "LexicalClause",
         "LifecycleChange",
+        "LifecycleDelta",
         "MeasuredCaseResult",
         "MissingReferenceError",
         "ObservationRecord",
@@ -81,6 +85,24 @@ def test_embedded_sdk_exports_only_implemented_boundaries(tmp_path: Path) -> Non
         "ProjectionPolicyError",
         "ProjectionReceipt",
         "ProjectionValidationError",
+        "Query",
+        "ReasonPlan",
+        "ReasonPolicy",
+        "ReasonProjectionError",
+        "ReasonProjectionKind",
+        "ReasonProjectionOutputError",
+        "ReasonProjectionOutputExistsError",
+        "ReasonProjectionReceipt",
+        "ReasonProjectionValidationError",
+        "ReasonRequest",
+        "ReasonResult",
+        "ReasoningError",
+        "ReasoningExecutionConflictError",
+        "ReasoningReplayMismatchError",
+        "ReasoningResourceLimitError",
+        "ReasoningRevisionMismatchError",
+        "ReasoningStorageError",
+        "ReasoningValidationError",
         "ReportProvenance",
         "RetrievalError",
         "RetrievalFilters",
@@ -91,6 +113,7 @@ def test_embedded_sdk_exports_only_implemented_boundaries(tmp_path: Path) -> Non
         "RetrievalRevisionMismatchError",
         "RetrievalStorageError",
         "RetrievalValidationError",
+        "SelectedEvidence",
         "StaleGraphError",
         "StaleIndexError",
         "StoredArtifact",
@@ -103,16 +126,24 @@ def test_embedded_sdk_exports_only_implemented_boundaries(tmp_path: Path) -> Non
         "__version__",
         "build_evaluation_report",
         "build_graph_snapshot",
+        "build_reason_plan",
         "compile_lexical_query",
         "default_projection_policy",
+        "default_reason_policy",
         "digest_bytes",
         "evaluate_corpus",
         "load_evaluation_corpus",
         "parse_evaluation_report",
         "parse_projection_policy",
+        "parse_reason_request",
+        "parse_reason_result",
         "parse_retrieval_request",
         "parse_traversal_request",
         "project_status",
+        "publish_reason_projection",
+        "render_reason_markdown",
+        "render_reason_okf",
+        "replay_reason_result",
         "run_evaluation_adapter",
         "validate_artifact_digest",
     }
@@ -121,7 +152,7 @@ def test_embedded_sdk_exports_only_implemented_boundaries(tmp_path: Path) -> Non
     assert not hasattr(praxisledger, "ingest")
 
     with praxisledger.Ledger.open(tmp_path / "ledger") as ledger:
-        assert ledger.schema_version == 5
+        assert ledger.schema_version == 6
         assert ledger.integrity_check() == ("ok",)
         assert ledger.artifact_root.name == "artifacts"
         assert callable(ledger.ingest_artifact)
@@ -131,6 +162,9 @@ def test_embedded_sdk_exports_only_implemented_boundaries(tmp_path: Path) -> Non
         assert callable(ledger.project_markdown)
         assert callable(ledger.rebuild_graph)
         assert callable(ledger.traverse_graph)
+        assert callable(ledger.reason)
+        assert callable(ledger.replay_reasoning)
+        assert callable(ledger.project_reasoning)
 
     with praxisledger.FilesystemArtifactStore.open(tmp_path / "artifacts") as store:
         assert _round_trip_artifact(store, b"public artifact") == b"public artifact"
@@ -148,7 +182,9 @@ def test_mvp_status_reports_only_completed_end_to_end_capabilities() -> None:
     assert "lexical-retrieval" in status["implemented"]
     assert "markdown-projection" in status["implemented"]
     assert "temporal-graph" in status["implemented"]
-    assert "evidence-bound-reasoning" in status["planned"]
+    assert "evidence-bound-reasoning" in status["implemented"]
+    assert "okf-compatible-projection" in status["implemented"]
+    assert "alpha-evaluation-gate" in status["planned"]
 
 
 def test_ledger_close_attempts_both_resources_and_preserves_failures() -> None:

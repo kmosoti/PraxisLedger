@@ -9,6 +9,7 @@ from referencing import Registry, Resource
 
 from praxisledger.contracts import SCHEMA_DRAFT, SCHEMA_NAMES, load_schema
 from praxisledger.ledger import Ledger
+from praxisledger.reasoning import default_reason_policy
 
 REPO_ROOT = Path(__file__).parents[2]
 VALID_FIXTURES = tuple(sorted((REPO_ROOT / "fixtures/contracts/valid").glob("*.json")))
@@ -103,6 +104,8 @@ def test_retrieval_request_requires_composite_observation_identity_and_work() ->
         "graph_projection_result",
         "index_result",
         "projection_result",
+        "reason_projection_result",
+        "reason_result",
         "retrieval_result",
         "traversal_result",
     ),
@@ -145,9 +148,11 @@ def test_runtime_graph_policy_projection_request_and_traversal_satisfy_contracts
     tmp_path: Path,
 ) -> None:
     graph = REPO_ROOT / "fixtures/graph"
+    reasoning = REPO_ROOT / "fixtures/reasoning"
     policy = _load_json(graph / "projection-policy-v1.json")
     historical = _load_json(graph / "historical-request-v1.json")
     wrapper = _load_json(graph / "canonical-events-v1.json")
+    reason_request = _load_json(reasoning / "fact-request-v1.json")
     events = cast(list[dict[str, object]], wrapper["events"])
 
     with Ledger.open(tmp_path / "ledger") as ledger:
@@ -155,6 +160,13 @@ def test_runtime_graph_policy_projection_request_and_traversal_satisfy_contracts
             ledger.ingest_event(event)
         projection_result = ledger.rebuild_graph(policy)
         traversal_result = ledger.traverse_graph(historical)
+        reason_result = ledger.reason(reason_request)
+        reason_projection = ledger.project_reasoning(
+            reason_result.execution_id,
+            reason_result.ledger_revision,
+            "okf_v0.1",
+            tmp_path / "answer-okf.md",
+        )
 
     assert list(_validator("projection_policy").iter_errors(policy)) == []
     assert list(_validator("traversal_request").iter_errors(historical)) == []
@@ -162,3 +174,9 @@ def test_runtime_graph_policy_projection_request_and_traversal_satisfy_contracts
         list(_validator("graph_projection_result").iter_errors(projection_result.as_dict())) == []
     )
     assert list(_validator("traversal_result").iter_errors(traversal_result.as_dict())) == []
+    assert list(_validator("reason_policy").iter_errors(default_reason_policy().as_dict())) == []
+    assert list(_validator("reason_request").iter_errors(reason_request)) == []
+    assert list(_validator("reason_result").iter_errors(reason_result.as_dict())) == []
+    assert (
+        list(_validator("reason_projection_result").iter_errors(reason_projection.as_dict())) == []
+    )

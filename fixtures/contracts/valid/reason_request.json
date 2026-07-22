@@ -1,0 +1,28 @@
+{
+  "schema_version": "praxisledger.reason_request/v1",
+  "request_id": "rsn_contract_fixture",
+  "ledger_revision": "sha256:d0e4785f10b17ab0535fa8ddab61eab08dc9d54c23a4e6fad12d3622982c1956",
+  "query": {
+    "schema_version": "praxisledger.query/v1",
+    "query_id": "qry_contract_fixture",
+    "query_text": "What observation was recorded?",
+    "query_class": "fact_recovery",
+    "retrieval": {
+      "modes": ["exact"],
+      "limit": 10
+    }
+  },
+  "retrieval_request": {
+    "schema_version": "praxisledger.retrieval_request/v1",
+    "request_id": "ret_reason_contract_fixture",
+    "ledger_revision": "sha256:d0e4785f10b17ab0535fa8ddab61eab08dc9d54c23a4e6fad12d3622982c1956",
+    "exact": [
+      {
+        "kind": "observation",
+        "id": "obs_second_lexically",
+        "event_id": "evt_ingestion_fixture"
+      }
+    ],
+    "limit": 10
+  }
+}

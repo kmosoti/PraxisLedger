@@ -1,0 +1,6 @@
+{
+  "schema_version": "praxisledger.reason_result/v1",
+  "ok": false,
+  "execution_id": "exec_11111111111111111111111111111111",
+  "error": {"code": "storage_failure", "message": "failure branches have no execution"}
+}

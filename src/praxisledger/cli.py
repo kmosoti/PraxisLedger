@@ -47,6 +47,20 @@ from praxisledger.markdown_projection import (
     ProjectionReceipt,
     projection_failure_document,
 )
+from praxisledger.reason_projection import (
+    ReasonProjectionError,
+    ReasonProjectionKind,
+    ReasonProjectionReceipt,
+    reason_projection_failure_document,
+)
+from praxisledger.reasoning import (
+    ReasoningError,
+    ReasoningStorageError,
+    ReasoningValidationError,
+    ReasonResult,
+    parse_reason_request,
+    reasoning_failure_document,
+)
 from praxisledger.retrieval import (
     IndexReceipt,
     RetrievalError,
@@ -387,6 +401,89 @@ def _emit_graph_traversal_success(result: TraversalResult, output_format: str) -
     return 0
 
 
+def _reason(args: argparse.Namespace) -> int:
+    request_id: str | None = None
+    try:
+        with Ledger.open(args.application_directory) as ledger:
+            if args.replay is not None:
+                result = ledger.replay_reasoning(args.replay)
+            else:
+                try:
+                    raw_document = _read_bounded(
+                        args.request, MAX_JSON_DOCUMENT_BYTES, "reason request"
+                    )
+                    document = parse_json_document(raw_document, source="reason request")
+                except IngestionError as error:
+                    raise ReasoningValidationError(str(error)) from error
+                candidate_id = document.get("request_id")
+                request_id = candidate_id if isinstance(candidate_id, str) else None
+                result = ledger.reason(parse_reason_request(document))
+    except (ReasoningError, RetrievalError, GraphError) as error:
+        if args.output_format == "json":
+            _emit_json(reasoning_failure_document(error, request_id=request_id), stream=sys.stderr)
+        else:
+            print(f"{error.code}: {error}", file=sys.stderr)
+        return error.exit_code
+    except (OSError, RuntimeError, ValueError) as error:
+        failure = ReasoningStorageError(f"could not open or use the local ledger: {error}")
+        if args.output_format == "json":
+            _emit_json(
+                reasoning_failure_document(failure, request_id=request_id), stream=sys.stderr
+            )
+        else:
+            print(f"{failure.code}: {failure}", file=sys.stderr)
+        return failure.exit_code
+    return _emit_reason_success(result, args.output_format)
+
+
+def _emit_reason_success(result: ReasonResult, output_format: str) -> int:
+    if output_format == "json":
+        _emit_json(result.as_dict())
+    else:
+        print(
+            f"{result.execution_id} {result.answer.status} {result.ledger_revision} "
+            f"{len(result.answer.citations)} citations {result.result_fingerprint}"
+        )
+    return 0
+
+
+def _project_reasoning(args: argparse.Namespace) -> int:
+    kind = cast(ReasonProjectionKind, args.kind)
+    try:
+        with Ledger.open(args.application_directory) as ledger:
+            receipt = ledger.project_reasoning(
+                args.execution_id,
+                args.ledger_revision,
+                kind,
+                args.output,
+            )
+    except (ReasonProjectionError, ReasoningError) as error:
+        if args.output_format == "json":
+            _emit_json(reason_projection_failure_document(kind, error), stream=sys.stderr)
+        else:
+            print(f"{error.code}: {error}", file=sys.stderr)
+        return error.exit_code
+    except (OSError, RuntimeError, ValueError) as error:
+        failure = ReasonProjectionError(f"could not open or use the local ledger: {error}")
+        if args.output_format == "json":
+            _emit_json(reason_projection_failure_document(kind, failure), stream=sys.stderr)
+        else:
+            print(f"{failure.code}: {failure}", file=sys.stderr)
+        return failure.exit_code
+    return _emit_reason_projection_success(receipt, args.output_format)
+
+
+def _emit_reason_projection_success(receipt: ReasonProjectionReceipt, output_format: str) -> int:
+    if output_format == "json":
+        _emit_json(receipt.as_dict())
+    else:
+        print(
+            f"{receipt.projection_kind} {receipt.execution_id} {receipt.byte_size} bytes "
+            f"{receipt.content_digest} {receipt.output_path}"
+        )
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Create the CLI parser without side effects."""
 
@@ -478,6 +575,28 @@ def build_parser() -> argparse.ArgumentParser:
     _add_output_format(markdown)
     markdown.set_defaults(handler=_project_markdown)
 
+    reasoning_projection = project_commands.add_parser(
+        "reasoning", help="Project one stored reasoning execution as Markdown or OKF v0.1."
+    )
+    reasoning_projection.add_argument(
+        "--application-directory", required=True, help="Local ledger application directory."
+    )
+    reasoning_projection.add_argument(
+        "--execution-id", required=True, help="Stored exec_ reasoning execution identity."
+    )
+    reasoning_projection.add_argument(
+        "--ledger-revision", required=True, help="Exact execution sha256 ledger revision."
+    )
+    reasoning_projection.add_argument(
+        "--kind",
+        choices=("markdown", "okf_v0.1"),
+        required=True,
+        help="Projection format.",
+    )
+    reasoning_projection.add_argument("--output", required=True, help="New output file path.")
+    _add_output_format(reasoning_projection)
+    reasoning_projection.set_defaults(handler=_project_reasoning)
+
     graph = commands.add_parser("graph", help="Project and traverse the temporal graph.")
     graph_commands = graph.add_subparsers(dest="graph_command", required=True)
     graph_rebuild = graph_commands.add_parser(
@@ -503,6 +622,18 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _add_output_format(graph_traverse)
     graph_traverse.set_defaults(handler=_graph_traverse)
+
+    reason = commands.add_parser(
+        "reason", help="Execute or replay one fixed rule-planned reasoning request."
+    )
+    reason.add_argument(
+        "--application-directory", required=True, help="Local ledger application directory."
+    )
+    reason_input = reason.add_mutually_exclusive_group(required=True)
+    reason_input.add_argument("--request", help="Reason-request-v1 JSON document path.")
+    reason_input.add_argument("--replay", help="Stored exec_ reasoning execution identity.")
+    _add_output_format(reason)
+    reason.set_defaults(handler=_reason)
 
     return parser
 

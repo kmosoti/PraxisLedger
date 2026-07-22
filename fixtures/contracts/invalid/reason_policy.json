@@ -1,0 +1,22 @@
+{
+  "schema_version": "praxisledger.reason_policy/v1",
+  "policy_id": "reason_policy_default_v1",
+  "planner_version": "praxisledger.rule-planner/v1",
+  "plans": {
+    "capability_synthesis": ["answer_compilation"],
+    "contradiction_supersession": ["answer_compilation"],
+    "fact_recovery": ["answer_compilation"],
+    "temporal_state": ["answer_compilation"]
+  },
+  "bounds": {
+    "max_selected_evidence": 100,
+    "max_source_claims": 100,
+    "max_active_conflicts": 100,
+    "max_context_bytes": 4194304,
+    "max_answer_characters": 10000,
+    "max_graph_depth": 2
+  },
+  "claim_policy": "structured_claims_only",
+  "compression": "identity",
+  "model_adapter": "enabled"
+}

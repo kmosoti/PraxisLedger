@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.praxisledger.dev/v1/reason_request.schema.json",
+  "title": "PraxisLedger Reason Request v1",
+  "description": "Revision-bound query wrapper with explicit retrieval operands and no executable planning input.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "request_id", "ledger_revision", "query"],
+  "properties": {
+    "schema_version": {"const": "praxisledger.reason_request/v1"},
+    "request_id": {
+      "type": "string",
+      "pattern": "^rsn_[a-z0-9][a-z0-9._-]{0,127}$"
+    },
+    "ledger_revision": {"$ref": "#/$defs/digest"},
+    "query": {"$ref": "https://schemas.praxisledger.dev/v1/query.schema.json"},
+    "retrieval_request": {
+      "$ref": "https://schemas.praxisledger.dev/v1/retrieval_request.schema.json"
+    }
+  },
+  "$defs": {
+    "digest": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"}
+  }
+}

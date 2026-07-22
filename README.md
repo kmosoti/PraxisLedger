@@ -3,11 +3,12 @@
 PraxisLedger is a local-first evidence ledger for building temporal capability graphs and
 answering questions without losing the observations that support an answer.
 
-> **Status: MVP with the PL-05 Alpha graph slice implemented.** The embedded Python SDK and
+> **Status: MVP with the PL-06 Alpha reasoning slice implemented.** The embedded Python SDK and
 > deterministic CLI provide a hardened SQLite ledger, immutable filesystem artifact storage,
 > transactional artifact/event ingestion, exact and FTS5 retrieval, revision-bound Markdown, and
-> explicit temporal graph projection and bounded historical traversal. Evidence-bound reasoning,
-> cited answer compilation, vectors, daemon transports, and integrations are not implemented yet.
+> explicit temporal graph projection, bounded historical traversal, fixed rule-planned reasoning,
+> cited answers or abstention, immutable replay capsules, and Markdown/OKF v0.1 answer projection.
+> The Alpha evaluation gate, vectors, daemon transports, and integrations are not implemented yet.
 
 ## Why this exists
 
@@ -116,6 +117,33 @@ contradiction with evidence. The historical request in `fixtures/graph/historica
 resolves the earlier two-hop Alpha-to-Beta-to-Gamma path. Any canonical append makes the graph
 stale until an explicit rebuild; traversal never silently serves the older snapshot.
 
+Run the reviewed historical fact request and project its stored execution:
+
+```bash
+REASON_RESULT="$(uv run praxisledger reason \
+  --application-directory "$GRAPH_DIR" \
+  --request fixtures/reasoning/fact-request-v1.json)"
+printf '%s\n' "$REASON_RESULT"
+
+EXECUTION_ID="$(printf '%s' "$REASON_RESULT" | \
+  uv run python -c 'import json,sys; print(json.load(sys.stdin)["execution_id"])')"
+uv run praxisledger reason \
+  --application-directory "$GRAPH_DIR" \
+  --replay "$EXECUTION_ID"
+uv run praxisledger project reasoning \
+  --application-directory "$GRAPH_DIR" \
+  --execution-id "$EXECUTION_ID" \
+  --ledger-revision sha256:745c9400b7c99154b6406fb2fb82b062b7aad75e49362b5f16ccc6e9e73b84df \
+  --kind okf_v0.1 \
+  --output "$GRAPH_DIR/answer-okf.md"
+```
+
+The query prose remains human intent. Exact selectors or literal lexical clauses are separate
+operands, and the query class selects a built-in operator order. Only explicit structured claims
+can produce `answered`; missing evidence produces `no_evidence`, while unsupported,
+low-confidence, or contradictory support produces `abstained`. Replay uses the immutable stored
+capsule and therefore does not require a historical graph or lexical index.
+
 ## Architecture
 
 ```mermaid
@@ -130,8 +158,9 @@ flowchart LR
 
 The runtime uses SQLite and built-in FTS5 with a filesystem content-addressed store. Canonical
 evidence defines the ledger revision; the lexical index, Markdown, and temporal graph are
-reproducible projections. Claims remain derived, confidence-bearing, temporal, revisable, and
-linked to evidence. See [architecture](docs/architecture.md), the
+reproducible projections. Reasoning executions are derived immutable capsules excluded from that
+revision. Claims remain derived, confidence-bearing, temporal, revisable, and linked to evidence.
+See [architecture](docs/architecture.md), the [reasoning runtime](docs/specs/reasoning-runtime.md), the
 [temporal graph specification](docs/specs/temporal-graph.md), and the
 [decision records](docs/decisions/README.md).
 
@@ -140,6 +169,7 @@ linked to evidence. See [architecture](docs/architecture.md), the
 - [`schemas/`](schemas/) — canonical JSON Schema 2020-12 contracts
 - [`fixtures/contracts/`](fixtures/contracts/) — valid and invalid contract examples
 - [`fixtures/graph/`](fixtures/graph/) — replayable temporal graph and traversal examples
+- [`fixtures/reasoning/`](fixtures/reasoning/) — all query classes and exact answer projections
 - [`src/praxisledger/`](src/praxisledger/) — installable SDK, storage adapters, and CLI
 - [`tests/`](tests/) — unit and contract checks
 - [`docs/`](docs/) — charter, thesis, architecture, specifications, security, and evaluation
@@ -176,8 +206,8 @@ The ordered capability milestones are:
 1. **Bootstrap** — contracts, decisions, installable package, fixtures, and CI.
 2. **MVP** — SQLite ledger, content-addressed artifacts, ingest, exact lookup, FTS5 retrieval, and
    Markdown projection.
-3. **Alpha** — temporal graph traversal is implemented; rule-planned reasoning, cited answers, and
-   the gold-query exit gate remain.
+3. **Alpha** — temporal graph traversal and rule-planned cited answers are implemented; the
+   gold-query evaluation exit gate remains.
 4. **Beta and later** — compression experiments, calibration, integrations, optional daemon
    transports, and only then evidence-backed acceleration work.
 

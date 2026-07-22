@@ -1,0 +1,14 @@
+{
+  "schema_version": "praxisledger.reason_projection_result/v1",
+  "ok": true,
+  "projection_kind": "markdown",
+  "ledger_revision": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+  "execution_id": "exec_11111111111111111111111111111111",
+  "answer_id": "ans_11111111111111111111111111111111",
+  "reason_result_fingerprint": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+  "output_path": "/tmp/answer.md",
+  "content_digest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+  "byte_size": 100,
+  "projection_fingerprint": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+  "error": {"code": "storage_failure", "message": "mixed success and failure"}
+}

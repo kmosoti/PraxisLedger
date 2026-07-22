@@ -27,22 +27,34 @@ not automatically trusted because it uses SQLite.
 | Resource exhaustion | Bound payload size, decompression ratio, query limit, graph depth, FTS work, and execution time. |
 | Evidence prompt injection | Treat evidence as quoted data; rule planners ignore embedded instructions; isolate model context from authority. |
 | Unsupported synthesis | Require citations, minimum support policy, contradiction checks, and explicit abstention. |
+| Caller-authored plan or prose execution | Keep query prose non-executable; accept only typed retrieval operands and built-in query-class plans. |
+| Reason-capsule corruption | Bound and authenticate canonical JSON plus nested operator results; reject duplicate keys; compare stored identities and metadata; replay deterministic answer compilation. |
 | Temporal corruption | Use explicit UTC timestamps, ordered validity intervals, append-only events, and tested supersession rules. |
 | Projection drift | Generate projections from a named ledger revision and verify reproducibility. |
 | Sensitive-data leakage | Preserve source classification, minimize projections, and require explicit export policy before integrations. |
 | Dependency or build compromise | Keep runtime dependencies minimal, lock development tools, pin CI actions, and add release provenance before publication. |
 
-## Bootstrap posture
+## Current local runtime posture
 
-Bootstrap does not open databases, ingest evidence, fetch networks, decompress content, load
-extensions, or execute models. Its attack surface is local CLI parsing and read-only bundled schema
-inspection. Schema names are closed choices rather than paths supplied by callers.
+The local runtime opens SQLite databases, ingests evidence, reads local files, indexes literal text,
+projects temporal graph state, and writes explicitly requested projections. It does not fetch a
+network, load SQLite extensions, execute evidence content, invoke a model, or expose a daemon.
+Schema names, query classes, retrieval modes, graph operations, reason operators, and projection
+kinds are closed choices rather than executable caller strings.
 
-## Security gates for the MVP
+Reasoning treats observation bodies as inert quoted content. Query prose is stored as intent but
+never becomes SQL, FTS syntax, or a plan. Answers can use only explicit active structured graph
+claims seeded by selected observations. An active conflict expands selection to both endpoints, so
+retrieval cannot hide the other side. Active conflicts, insufficient structured support, and low
+confidence fail to abstention rather than choosing a winner or inventing text. Execution capsules
+are derived state and do not grant authority to write canonical observations.
 
-Before ingest is considered usable, tests must cover path traversal, digest mismatch, duplicate
-content, symlink handling, oversized payload rejection, transaction rollback, malicious FTS input,
-extension-loading posture, integrity failures, and recovery from an interrupted write.
+## Maintained local-runtime gates
+
+Tests cover path traversal, digest mismatch, duplicate content, symlink handling, oversized payload
+rejection, transaction rollback, malicious FTS input, extension-loading posture, integrity
+failures, interrupted-write recovery, stale graph/index rejection, contradiction abstention,
+reason-capsule and nested-result corruption, bounded replay, and non-overwriting answer projection.
 
 ## Residual risks
 
