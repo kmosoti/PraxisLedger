@@ -1,3 +1,5 @@
+> **Lifecycle: Frozen — 2026-08-29.** This repository is preserved as an engineering snapshot. It is no longer a current focus and is not receiving feature development.
+
 # PraxisLedger
 
 PraxisLedger is a local-first evidence ledger for building temporal capability graphs and
